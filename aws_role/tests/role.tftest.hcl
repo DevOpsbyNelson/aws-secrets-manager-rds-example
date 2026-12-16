@@ -126,7 +126,7 @@ run "deploy_policy_is_scoped" {
       for s in local.deploy_statements : [
         for a in flatten([s.Action]) : !startswith(a, "iam:") || (
           a == "iam:CreateServiceLinkedRole" ? s.Condition.StringEquals["iam:AWSServiceName"] == "rds.amazonaws.com" :
-          alltrue([for r in flatten([s.Resource]) : can(regex("^arn:aws:iam::123456789012:role/(serverlessrepo-\\*|marketplace-(development|staging|production)-postgres-(monitoring|flow-logs|db-bootstrap))$", r))])
+          alltrue([for r in flatten([s.Resource]) : can(regex("^arn:aws:iam::123456789012:role/(serverlessrepo-\\*|aws-serverless-repository-\\*|marketplace-(development|staging|production)-postgres-(monitoring|flow-logs|db-bootstrap))$", r))])
         )
       ]
     ]))
@@ -354,7 +354,7 @@ run "rotation_function_role_only_through_cloudformation" {
     condition = alltrue([
       for s in local.deploy_statements :
       s.Condition["ForAnyValue:StringEquals"]["aws:CalledVia"] == "cloudformation.amazonaws.com"
-      if anytrue([for r in flatten([s.Resource]) : endswith(r, ":role/serverlessrepo-*")])
+      if anytrue([for r in flatten([s.Resource]) : can(regex(":role/(serverlessrepo|aws-serverless-repository)-[*]$", r))])
     ])
     error_message = "The rotation function's role (named by CloudFormation) may only be managed through CloudFormation."
   }

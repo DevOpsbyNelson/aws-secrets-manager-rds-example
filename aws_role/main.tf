@@ -22,15 +22,19 @@ locals {
   name_prefixes = [for env in var.github_environments : "${var.project_name}-${env}-postgres"]
   rds_arn       = "arn:aws:rds:*:${local.account_id}"
 
-  # The app user's rotation function: SAR deploys it as CloudFormation stack
-  # "serverlessrepo-<prefix>-rotation", which creates the Lambda function and its IAM role.
+  # The app user's rotation function: SAR deploys it as a CloudFormation stack named
+  # "<SAR prefix><prefix>-rotation", which creates the Lambda function and its IAM role. SAR uses
+  # "aws-serverless-repository-" (seen in AWS); "serverlessrepo-" is what the provider documents.
+  sar_stack_prefixes    = ["aws-serverless-repository-", "serverlessrepo-"]
   rotation_names        = [for p in local.name_prefixes : "${p}-rotation"]
   rotation_function_arn = [for n in local.rotation_names : "arn:aws:lambda:*:${local.account_id}:function:${n}"]
-  rotation_stack_arns   = [for n in local.rotation_names : "arn:aws:cloudformation:*:${local.account_id}:stack/serverlessrepo-${n}/*"]
+  rotation_stack_arns = flatten([for n in local.rotation_names : [
+    for sp in local.sar_stack_prefixes : "arn:aws:cloudformation:*:${local.account_id}:stack/${sp}${n}/*"
+  ]])
   # CloudFormation names the function's role <stack name>-<logical id>-<random>, truncated to 64
-  # characters, so only the "serverlessrepo-" prefix is predictable. The statements using it also
-  # require the call to come through CloudFormation (aws:CalledVia), i.e. from the rotation stacks.
-  rotation_role_arns   = ["arn:aws:iam::${local.account_id}:role/serverlessrepo-*"]
+  # characters, so only the SAR prefix is predictable. The statements using it also require the
+  # call to come through CloudFormation (aws:CalledVia), i.e. from the rotation stacks.
+  rotation_role_arns   = [for sp in local.sar_stack_prefixes : "arn:aws:iam::${local.account_id}:role/${sp}*"]
   rotation_application = "arn:aws:serverlessrepo:us-east-1:297356227824:applications/SecretsManagerRDSPostgreSQLRotationMultiUser"
 
   monitoring_role_arns = [for p in local.name_prefixes : "arn:aws:iam::${local.account_id}:role/${p}-monitoring"]
