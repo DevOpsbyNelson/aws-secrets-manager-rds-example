@@ -1,0 +1,114 @@
+name: OpenTofu Tests
+
+on:
+  push:
+  pull_request:
+  workflow_call: {} # reused by deploy.yml as the gate before deploying
+
+permissions: {}
+
+env:
+  TOFU_VERSION: "1.13.11"
+
+jobs:
+  validate:
+    name: Validate (${{ matrix.module }})
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        module:
+          - infrastructure/modules/rds-postgres
+          - infrastructure
+          - aws_role
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with:
+          tofu_version: ${{ env.TOFU_VERSION }}
+          tofu_wrapper: false
+
+      - name: Check formatting
+        working-directory: ${{ matrix.module }}
+        run: tofu fmt -check -recursive
+
+      - name: Init (no backend)
+        working-directory: ${{ matrix.module }}
+        run: tofu init -backend=false
+
+      - name: Validate
+        working-directory: ${{ matrix.module }}
+        run: tofu validate
+
+  scripts:
+    name: Shell Scripts
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # shellcheck is preinstalled on ubuntu-latest.
+      - name: ShellCheck
+        working-directory: infrastructure/scripts
+        run: shellcheck -x --severity=warning ./*.sh
+
+  security-scan:
+    name: IaC Security Scan
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run Checkov
+        uses: bridgecrewio/checkov-action@6f26dc90000b74feb589a906cdfae540f5119895 # v12.3134.0
+        with:
+          directory: .
+          framework: terraform
+          # Report-only until the first findings are triaged; then add accepted ones to
+          # .checkov.yaml's skip-check list and set this to false to make it blocking.
+          soft_fail: true
+
+  tests:
+    needs: validate
+    name: Tests (${{ matrix.module }})
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        module:
+          - infrastructure/modules/rds-postgres
+          - infrastructure
+          - aws_role
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with:
+          tofu_version: ${{ env.TOFU_VERSION }}
+          tofu_wrapper: false
+
+      # Tests use a mocked AWS provider: no credentials needed, nothing is created.
+      - name: Init (no backend)
+        working-directory: ${{ matrix.module }}
+        run: tofu init -backend=false
+
+      - name: Run tests
+        working-directory: ${{ matrix.module }}
+        run: tofu test

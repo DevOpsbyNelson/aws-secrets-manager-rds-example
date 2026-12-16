@@ -1,0 +1,135 @@
+name: Deploy
+
+# Each branch deploys its own stage: main -> production, staging -> staging, dev -> development.
+on:
+  push:
+    branches: [main, staging, dev]
+    paths:
+      - "infrastructure/**"
+      - ".github/workflows/deploy.yml"
+      - ".github/workflows/tests.yml"
+  workflow_dispatch:
+    inputs:
+      action:
+        description: OpenTofu action to run
+        type: choice
+        options: [apply, plan]
+        default: apply
+
+permissions: {}
+
+env:
+  TOFU_VERSION: "1.13.11"
+
+jobs:
+  # Maps the branch to its stage; other branches (e.g. a manual run from a feature branch) deploy nothing.
+  stage:
+    runs-on: ubuntu-latest
+    permissions: {}
+    outputs:
+      environment: ${{ steps.map.outputs.environment }}
+    steps:
+      - id: map
+        run: |
+          case "$BRANCH" in
+            main) ENVIRONMENT=production ;;
+            staging) ENVIRONMENT=staging ;;
+            dev) ENVIRONMENT=development ;;
+            *) ENVIRONMENT="" ;;
+          esac
+          echo "environment=$ENVIRONMENT" >> "$GITHUB_OUTPUT"
+          if [ -n "$ENVIRONMENT" ]; then
+            echo "Branch $BRANCH deploys to $ENVIRONMENT"
+          else
+            echo "::notice::Branch $BRANCH is not mapped to a stage (main, staging, dev); nothing to deploy."
+          fi
+        env:
+          BRANCH: ${{ github.ref_name }}
+
+  test:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/tests.yml
+
+  deploy:
+    needs: [stage, test]
+    if: needs.stage.outputs.environment != ''
+    permissions:
+      contents: read
+      id-token: write # allows the AWS OIDC step below to request a short-lived token
+    runs-on: ubuntu-latest
+    timeout-minutes: 90 # creating or modifying an RDS instance (Multi-AZ especially) can take a while
+    # GitHub environment per stage: holds its secrets and protection rules (e.g. required reviewers for production).
+    environment: ${{ needs.stage.outputs.environment }}
+    concurrency:
+      group: deploy-${{ needs.stage.outputs.environment }}
+      cancel-in-progress: false
+    env:
+      ENVIRONMENT: ${{ needs.stage.outputs.environment }}
+      ACTION: ${{ inputs.action || 'apply' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with:
+          tofu_version: ${{ env.TOFU_VERSION }}
+          tofu_wrapper: false # the scripts read tofu's stdout directly
+
+      # --- AWS credentials (OIDC) -------------------------------------------------------------
+      # Assumes the deploy role from aws_role/ with short-lived credentials; no AWS keys are stored.
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION || 'us-east-1' }}
+          role-duration-seconds: 7200
+
+      # --- Deploy -----------------------------------------------------------------------------
+      # Secrets go to the runner's temp dir (outside the checkout) and are removed afterwards.
+      # The environment's REMOTE_STORAGE_* secrets become the <PREFIX>_REMOTE_STORAGE_* settings
+      # (PROD_, STAGING_, DEV_) that infrastructure/scripts expect, in a KEY=value file.
+      - name: Write environment secrets
+        run: bash infrastructure/scripts/ci-write-env.sh
+        env:
+          REMOTE_STORAGE_AWS_S3_BUCKET: ${{ secrets.REMOTE_STORAGE_AWS_S3_BUCKET }}
+          REMOTE_STORAGE_AWS_REGION: ${{ secrets.REMOTE_STORAGE_AWS_REGION }}
+          REMOTE_STORAGE_AWS_S3_KEY: ${{ secrets.REMOTE_STORAGE_AWS_S3_KEY }}
+          TFVARS_JSON: ${{ secrets.TFVARS_JSON }}
+
+      - name: Deploy
+        run: bash infrastructure/scripts/deploy.sh
+
+      # None of these values is secret: the password stays in Secrets Manager.
+      - name: Show database details
+        if: env.ACTION == 'apply'
+        working-directory: infrastructure
+        run: |
+          # `tofu output -raw` fails on null outputs (no app user / rotation still off).
+          out() { tofu output -raw "$1" 2>/dev/null || true; }
+          APP_SECRET="$(out app_user_secret_arn)"
+          APP_DAYS="$(out app_user_rotation_days)"
+          {
+            echo "### $ENVIRONMENT database"
+            echo
+            echo "| | |"
+            echo "|---|---|"
+            echo "| Endpoint | \`$(out db_endpoint)\` |"
+            echo "| Database | \`$(out db_name)\` |"
+            echo "| Master secret | \`$(out master_user_secret_arn)\` (rotates every $(out master_password_rotation_days) days) |"
+            if [ -n "$APP_SECRET" ]; then
+              echo "| App user secret | \`$APP_SECRET\` |"
+              if [ -n "$APP_DAYS" ]; then
+                echo "| App user rotation | every $APP_DAYS days |"
+              else
+                echo "| App user rotation | **off**: run \`scripts/create-app-user.sh\`, then set \`app_user_rotation_enabled\` in \`TFVARS_JSON\` |"
+              fi
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+ 
+      - name: Remove secrets written to disk
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/remote-state.$ENVIRONMENT.env" "$RUNNER_TEMP/$ENVIRONMENT.tfvars.json"
+          rm -rf infrastructure/.terraform # holds backend config, possibly with credentials

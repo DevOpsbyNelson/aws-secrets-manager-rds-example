@@ -1,0 +1,335 @@
+data "aws_caller_identity" "current" {}
+
+locals {
+  github_oidc_host = "token.actions.githubusercontent.com"
+  account_id       = data.aws_caller_identity.current.account_id
+
+  oidc_provider_arn = var.create_oidc_provider ? aws_iam_openid_connect_provider.github[0].arn : data.aws_iam_openid_connect_provider.github[0].arn
+
+  # GitHub puts "repo:<repository>:environment:<name>" in the token's sub claim for jobs that use
+  # `environment:`, so only those deploy jobs can assume the role. With GitHub's immutable subject
+  # the repository part also carries the numeric IDs: "<owner>@<owner_id>/<repo>@<repo_id>".
+  subject_repository = var.github_repository_id == null ? var.github_repository : format(
+    "%s@%d/%s@%d",
+    split("/", var.github_repository)[0], var.github_repository_owner_id,
+    split("/", var.github_repository)[1], var.github_repository_id,
+  )
+  allowed_subjects = [for env in var.github_environments : "repo:${local.subject_repository}:environment:${env}"]
+
+  state_bucket_arns = [for b in var.state_bucket_names : "arn:aws:s3:::${b}"]
+
+  # infrastructure/ names everything <project>-<stage>-postgres...
+  name_prefixes = [for env in var.github_environments : "${var.project_name}-${env}-postgres"]
+  rds_arn       = "arn:aws:rds:*:${local.account_id}"
+
+  # The app user's rotation function: SAR deploys it as CloudFormation stack
+  # "serverlessrepo-<prefix>-rotation", which creates the Lambda function and its IAM role.
+  rotation_names        = [for p in local.name_prefixes : "${p}-rotation"]
+  rotation_function_arn = [for n in local.rotation_names : "arn:aws:lambda:*:${local.account_id}:function:${n}"]
+  rotation_stack_arns   = [for n in local.rotation_names : "arn:aws:cloudformation:*:${local.account_id}:stack/serverlessrepo-${n}/*"]
+  rotation_role_arns    = [for n in local.rotation_names : "arn:aws:iam::${local.account_id}:role/serverlessrepo-${n}-*"]
+  rotation_application  = "arn:aws:serverlessrepo:us-east-1:297356227824:applications/SecretsManagerRDSPostgreSQLRotationMultiUser"
+}
+
+# One GitHub OIDC provider per AWS account. With create_oidc_provider = false the existing one is used.
+resource "aws_iam_openid_connect_provider" "github" {
+  count = var.create_oidc_provider ? 1 : 0
+
+  url            = "https://${local.github_oidc_host}"
+  client_id_list = ["sts.amazonaws.com"]
+}
+
+data "aws_iam_openid_connect_provider" "github" {
+  count = var.create_oidc_provider ? 0 : 1
+
+  url = "https://${local.github_oidc_host}"
+}
+
+resource "aws_iam_role" "deploy" {
+  name                 = var.role_name
+  description          = "Assumed by GitHub Actions (${var.github_repository}) via OIDC to deploy ${var.project_name} RDS PostgreSQL."
+  max_session_duration = var.max_session_duration
+
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Sid       = "GitHubActionsOIDC"
+      Effect    = "Allow"
+      Principal = { Federated = local.oidc_provider_arn }
+      Action    = "sts:AssumeRoleWithWebIdentity"
+      Condition = {
+        StringEquals = {
+          "${local.github_oidc_host}:aud" = "sts.amazonaws.com"
+          "${local.github_oidc_host}:sub" = local.allowed_subjects
+        }
+      }
+    }]
+  })
+}
+
+# Least privilege for infrastructure/: its state, the stage's RDS resources, their security
+# group, and the RDS-managed master secret (rotation schedule).
+resource "aws_iam_role_policy" "deploy" {
+  name = "${var.project_name}-rds-deploy"
+  role = aws_iam_role.deploy.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid      = "StateList"
+        Effect   = "Allow"
+        Action   = ["s3:ListBucket"]
+        Resource = local.state_bucket_arns
+      },
+      {
+        # Workspace states (env:/<stage>/<key>), the default-workspace key and their .tflock lock files.
+        # Other keys in the bucket (e.g. this role's own state) stay out of reach.
+        Sid    = "StateObjects"
+        Effect = "Allow"
+        Action = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
+        Resource = flatten([for arn in local.state_bucket_arns : [
+          "${arn}/env:/*",
+          "${arn}/${var.deploy_state_key}",
+          "${arn}/${var.deploy_state_key}.tflock",
+        ]])
+      },
+      {
+        Sid    = "RdsRead"
+        Effect = "Allow"
+        Action = [
+          "rds:DescribeDBInstances",
+          "rds:DescribeDBSubnetGroups",
+          "rds:DescribeDBParameterGroups",
+          "rds:DescribeDBParameters",
+          "rds:DescribeDBEngineVersions",
+          "rds:DescribeOrderableDBInstanceOptions",
+          "rds:DescribeDBSnapshots",
+          "rds:ListTagsForResource",
+        ]
+        Resource = "*"
+      },
+      {
+        # Only this project's per-stage instances, subnet groups, parameter groups and final snapshots.
+        Sid    = "RdsManage"
+        Effect = "Allow"
+        Action = [
+          "rds:CreateDBInstance",
+          "rds:ModifyDBInstance",
+          "rds:DeleteDBInstance",
+          "rds:RebootDBInstance",
+          "rds:CreateDBSnapshot",
+          "rds:CreateDBSubnetGroup",
+          "rds:ModifyDBSubnetGroup",
+          "rds:DeleteDBSubnetGroup",
+          "rds:CreateDBParameterGroup",
+          "rds:ModifyDBParameterGroup",
+          "rds:DeleteDBParameterGroup",
+          "rds:AddTagsToResource",
+          "rds:RemoveTagsFromResource",
+        ]
+        Resource = flatten([for p in local.name_prefixes : [
+          "${local.rds_arn}:db:${p}",
+          "${local.rds_arn}:subgrp:${p}",
+          "${local.rds_arn}:pg:${p}*",
+          "${local.rds_arn}:snapshot:${p}*",
+        ]])
+      },
+      {
+        # CreateDBInstance is also authorized against the default option group it attaches.
+        Sid      = "RdsDefaultOptionGroup"
+        Effect   = "Allow"
+        Action   = ["rds:CreateDBInstance", "rds:ModifyDBInstance"]
+        Resource = "${local.rds_arn}:og:default:postgres-*"
+      },
+      {
+        # RDS creates the master secret (rds!db-...) on the role's behalf; the role sets its rotation schedule.
+        Sid    = "MasterUserSecret"
+        Effect = "Allow"
+        Action = [
+          "secretsmanager:CreateSecret",
+          "secretsmanager:TagResource",
+          "secretsmanager:DescribeSecret",
+          "secretsmanager:RotateSecret",
+          "secretsmanager:CancelRotateSecret",
+          "secretsmanager:DeleteSecret",
+        ]
+        Resource = "arn:aws:secretsmanager:*:${local.account_id}:secret:rds!*"
+      },
+      {
+        # Encrypted storage and the master secret use the AWS-managed KMS keys, only through RDS/Secrets Manager.
+        Sid      = "KmsViaServices"
+        Effect   = "Allow"
+        Action   = ["kms:DescribeKey", "kms:CreateGrant", "kms:Decrypt", "kms:GenerateDataKey"]
+        Resource = "*"
+        Condition = {
+          StringLike = {
+            "kms:ViaService" = ["rds.*.amazonaws.com", "secretsmanager.*.amazonaws.com"]
+          }
+        }
+      },
+      {
+        Sid      = "Ec2Read"
+        Effect   = "Allow"
+        Action   = ["ec2:Describe*"]
+        Resource = "*"
+      },
+      {
+        Sid    = "SecurityGroups"
+        Effect = "Allow"
+        Action = [
+          "ec2:CreateSecurityGroup",
+          "ec2:DeleteSecurityGroup",
+          "ec2:AuthorizeSecurityGroupIngress",
+          "ec2:AuthorizeSecurityGroupEgress",
+          "ec2:RevokeSecurityGroupIngress",
+          "ec2:RevokeSecurityGroupEgress",
+          "ec2:ModifySecurityGroupRules",
+          "ec2:UpdateSecurityGroupRuleDescriptionsIngress",
+          "ec2:UpdateSecurityGroupRuleDescriptionsEgress",
+          "ec2:CreateTags",
+          "ec2:DeleteTags",
+        ]
+        Resource = [
+          "arn:aws:ec2:*:${local.account_id}:security-group/*",
+          "arn:aws:ec2:*:${local.account_id}:security-group-rule/*",
+          "arn:aws:ec2:*:${local.account_id}:vpc/*",
+        ]
+      },
+      {
+        # The app user's own secret (<prefix>-<app_username>): created with the initial password,
+        # then rotated by the function. GetSecretValue is needed because the provider reads the version back.
+        Sid    = "AppUserSecret"
+        Effect = "Allow"
+        Action = [
+          "secretsmanager:CreateSecret",
+          "secretsmanager:DeleteSecret",
+          "secretsmanager:DescribeSecret",
+          "secretsmanager:UpdateSecret",
+          "secretsmanager:PutSecretValue",
+          "secretsmanager:GetSecretValue",
+          "secretsmanager:ListSecretVersionIds",
+          "secretsmanager:GetResourcePolicy",
+          "secretsmanager:TagResource",
+          "secretsmanager:UntagResource",
+          "secretsmanager:RotateSecret",
+          "secretsmanager:CancelRotateSecret",
+        ]
+        Resource = [for p in local.name_prefixes : "arn:aws:secretsmanager:*:${local.account_id}:secret:${p}-*"]
+      },
+      {
+        Sid      = "RotationApplication"
+        Effect   = "Allow"
+        Action   = ["serverlessrepo:GetApplication", "serverlessrepo:CreateCloudFormationTemplate", "serverlessrepo:GetCloudFormationTemplate"]
+        Resource = local.rotation_application
+      },
+      {
+        # SAR hands CloudFormation a template and code from its own bucket.
+        Sid      = "RotationApplicationArtifacts"
+        Effect   = "Allow"
+        Action   = ["s3:GetObject"]
+        Resource = "arn:aws:s3:::awsserverlessrepo-changesets*/*"
+      },
+      {
+        Sid    = "RotationStack"
+        Effect = "Allow"
+        Action = [
+          "cloudformation:CreateChangeSet",
+          "cloudformation:DescribeChangeSet",
+          "cloudformation:ExecuteChangeSet",
+          "cloudformation:DeleteChangeSet",
+          "cloudformation:DescribeStacks",
+          "cloudformation:DescribeStackEvents",
+          "cloudformation:DescribeStackResources",
+          "cloudformation:ListStackResources",
+          "cloudformation:GetTemplate",
+          "cloudformation:GetTemplateSummary",
+          "cloudformation:DeleteStack",
+          "cloudformation:TagResource",
+        ]
+        Resource = concat(local.rotation_stack_arns, ["arn:aws:cloudformation:*:aws:transform/Serverless-2016-10-31"])
+      },
+      {
+        # The stack creates the function with the caller's permissions.
+        Sid    = "RotationFunction"
+        Effect = "Allow"
+        Action = [
+          "lambda:CreateFunction",
+          "lambda:DeleteFunction",
+          "lambda:GetFunction",
+          "lambda:GetFunctionConfiguration",
+          "lambda:UpdateFunctionCode",
+          "lambda:UpdateFunctionConfiguration",
+          "lambda:AddPermission",
+          "lambda:RemovePermission",
+          "lambda:GetPolicy",
+          "lambda:InvokeFunction", # turning rotation on test-runs the function
+          "lambda:TagResource",
+          "lambda:UntagResource",
+          "lambda:ListTags",
+        ]
+        Resource = local.rotation_function_arn
+      },
+      {
+        Sid      = "RotationFunctionLayers"
+        Effect   = "Allow"
+        Action   = ["lambda:GetLayerVersion"]
+        Resource = "arn:aws:lambda:*:*:layer:*"
+      },
+      {
+        # Only the execution role the rotation stack creates for its function.
+        Sid    = "RotationFunctionRole"
+        Effect = "Allow"
+        Action = [
+          "iam:CreateRole",
+          "iam:DeleteRole",
+          "iam:GetRole",
+          "iam:TagRole",
+          "iam:UntagRole",
+          "iam:PutRolePolicy",
+          "iam:GetRolePolicy",
+          "iam:DeleteRolePolicy",
+          "iam:AttachRolePolicy",
+          "iam:DetachRolePolicy",
+        ]
+        Resource = local.rotation_role_arns
+      },
+      {
+        Sid      = "RotationFunctionPassRole"
+        Effect   = "Allow"
+        Action   = ["iam:PassRole"]
+        Resource = local.rotation_role_arns
+        Condition = {
+          StringEquals = { "iam:PassedToService" = "lambda.amazonaws.com" }
+        }
+      },
+      {
+        # Private Secrets Manager endpoint for the function.
+        Sid    = "SecretsManagerVpcEndpoint"
+        Effect = "Allow"
+        Action = [
+          "ec2:CreateVpcEndpoint",
+          "ec2:ModifyVpcEndpoint",
+          "ec2:DeleteVpcEndpoints",
+          "ec2:CreateTags",
+        ]
+        Resource = [
+          "arn:aws:ec2:*:${local.account_id}:vpc-endpoint/*",
+          "arn:aws:ec2:*:${local.account_id}:vpc/*",
+          "arn:aws:ec2:*:${local.account_id}:subnet/*",
+          "arn:aws:ec2:*:${local.account_id}:security-group/*",
+        ]
+      },
+      {
+        # Needed once per account, the first time RDS is used. Limited to RDS's own service-linked role.
+        Sid      = "RdsServiceLinkedRole"
+        Effect   = "Allow"
+        Action   = ["iam:CreateServiceLinkedRole"]
+        Resource = "arn:aws:iam::${local.account_id}:role/aws-service-role/rds.amazonaws.com/AWSServiceRoleForRDS"
+        Condition = {
+          StringEquals = { "iam:AWSServiceName" = "rds.amazonaws.com" }
+        }
+      },
+    ]
+  })
+}

@@ -1,0 +1,190 @@
+# Unit tests for the GitHub Actions OIDC deploy role. The AWS provider is mocked: no credentials
+# needed, nothing is created. Run from aws_role/: tofu init -backend=false && tofu test
+
+mock_provider "aws" {
+  mock_data "aws_caller_identity" {
+    defaults = {
+      account_id = "123456789012"
+    }
+  }
+
+  mock_resource "aws_iam_openid_connect_provider" {
+    defaults = {
+      arn = "arn:aws:iam::123456789012:oidc-provider/token.actions.githubusercontent.com"
+    }
+  }
+
+  mock_data "aws_iam_openid_connect_provider" {
+    defaults = {
+      arn = "arn:aws:iam::123456789012:oidc-provider/existing"
+    }
+  }
+}
+
+variables {
+  github_repository  = "acme/db"
+  state_bucket_names = ["acme-tfstate"]
+}
+
+run "trust_policy_is_limited_to_repo_environments" {
+  assert {
+    condition = jsondecode(aws_iam_role.deploy.assume_role_policy).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:sub"] == [
+      "repo:acme/db:environment:development",
+      "repo:acme/db:environment:staging",
+      "repo:acme/db:environment:production",
+    ]
+    error_message = "Only the repo's development/staging/production environments may assume the role."
+  }
+
+  assert {
+    condition     = jsondecode(aws_iam_role.deploy.assume_role_policy).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:aud"] == "sts.amazonaws.com"
+    error_message = "The token audience must be sts.amazonaws.com."
+  }
+
+  assert {
+    condition     = length(aws_iam_openid_connect_provider.github) == 1 && jsondecode(aws_iam_role.deploy.assume_role_policy).Statement[0].Principal.Federated == aws_iam_openid_connect_provider.github[0].arn
+    error_message = "By default the OIDC provider is created and trusted."
+  }
+
+  assert {
+    condition     = aws_iam_role.deploy.name == "github-actions-rds-postgres-deploy" && aws_iam_role.deploy.max_session_duration == 7200
+    error_message = "Role name and session length must use the defaults."
+  }
+}
+
+run "reuses_existing_oidc_provider" {
+  variables {
+    create_oidc_provider = false
+  }
+
+  assert {
+    condition     = length(aws_iam_openid_connect_provider.github) == 0
+    error_message = "No provider may be created when create_oidc_provider = false."
+  }
+
+  assert {
+    condition     = jsondecode(aws_iam_role.deploy.assume_role_policy).Statement[0].Principal.Federated == "arn:aws:iam::123456789012:oidc-provider/existing"
+    error_message = "The existing provider must be trusted."
+  }
+}
+
+run "deploy_policy_is_scoped" {
+  assert {
+    condition = one([for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement : s.Resource if s.Sid == "StateObjects"]) == [
+      "arn:aws:s3:::acme-tfstate/env:/*",
+      "arn:aws:s3:::acme-tfstate/rds-postgres/terraform.tfstate",
+      "arn:aws:s3:::acme-tfstate/rds-postgres/terraform.tfstate.tflock",
+    ]
+    error_message = "State access must be limited to the infrastructure/ state keys."
+  }
+
+  assert {
+    condition = alltrue([
+      for r in one([for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement : s.Resource if s.Sid == "RdsManage"]) :
+      can(regex("^arn:aws:rds:\\*:123456789012:(db|subgrp|pg|snapshot):app-(development|staging|production)-postgres", r))
+    ])
+    error_message = "RDS changes must be limited to this project's per-stage resources."
+  }
+
+  assert {
+    condition     = one([for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement : s.Resource if s.Sid == "MasterUserSecret"]) == "arn:aws:secretsmanager:*:123456789012:secret:rds!*"
+    error_message = "Secrets Manager access must be limited to RDS-managed secrets."
+  }
+
+  assert {
+    condition = contains(
+      one([for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement : s.Action if s.Sid == "MasterUserSecret"]),
+      "secretsmanager:RotateSecret",
+    )
+    error_message = "The role must be able to set the rotation schedule."
+  }
+
+  assert {
+    condition = alltrue([
+      for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement :
+      !(contains(flatten([s.Action]), "s3:*") || contains(flatten([s.Action]), "rds:*"))
+    ])
+    error_message = "No wildcard s3:* or rds:* actions."
+  }
+
+  assert {
+    condition = alltrue(flatten([
+      for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement : [
+        for a in flatten([s.Action]) : !startswith(a, "iam:") || (
+          a == "iam:CreateServiceLinkedRole" ? s.Condition.StringEquals["iam:AWSServiceName"] == "rds.amazonaws.com" :
+          alltrue([for r in flatten([s.Resource]) : can(regex("^arn:aws:iam::123456789012:role/serverlessrepo-app-(development|staging|production)-postgres-rotation-\\*$", r))])
+        )
+      ]
+    ]))
+    error_message = "IAM actions are limited to RDS's service-linked role and the rotation function's own role."
+  }
+
+  assert {
+    condition     = one([for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement : s.Condition.StringEquals["iam:PassedToService"] if s.Sid == "RotationFunctionPassRole"]) == "lambda.amazonaws.com"
+    error_message = "The rotation role may only be passed to Lambda."
+  }
+
+  assert {
+    condition = one([for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement : s.Resource if s.Sid == "AppUserSecret"]) == [
+      "arn:aws:secretsmanager:*:123456789012:secret:app-development-postgres-*",
+      "arn:aws:secretsmanager:*:123456789012:secret:app-staging-postgres-*",
+      "arn:aws:secretsmanager:*:123456789012:secret:app-production-postgres-*",
+    ]
+    error_message = "App user secret access must be limited to this project's per-stage secrets."
+  }
+
+  assert {
+    condition = one([for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement : s.Resource if s.Sid == "RotationFunction"]) == [
+      "arn:aws:lambda:*:123456789012:function:app-development-postgres-rotation",
+      "arn:aws:lambda:*:123456789012:function:app-staging-postgres-rotation",
+      "arn:aws:lambda:*:123456789012:function:app-production-postgres-rotation",
+    ]
+    error_message = "Lambda access must be limited to the per-stage rotation functions."
+  }
+}
+
+run "immutable_subject_uses_numeric_ids" {
+  variables {
+    github_repository_owner_id = 111
+    github_repository_id       = 222
+  }
+
+  assert {
+    condition = output.allowed_subjects == [
+      "repo:acme@111/db@222:environment:development",
+      "repo:acme@111/db@222:environment:staging",
+      "repo:acme@111/db@222:environment:production",
+    ]
+    error_message = "Immutable subjects must include the owner and repository IDs."
+  }
+}
+
+run "rejects_only_one_repository_id" {
+  command = plan
+
+  variables {
+    github_repository_id = 222
+  }
+
+  expect_failures = [var.github_repository_id]
+}
+
+run "rejects_invalid_repository" {
+  command = plan
+
+  variables {
+    github_repository = "not-a-repo"
+  }
+
+  expect_failures = [var.github_repository]
+}
+
+run "rejects_missing_state_buckets" {
+  command = plan
+
+  variables {
+    state_bucket_names = []
+  }
+
+  expect_failures = [var.state_bucket_names]
+}

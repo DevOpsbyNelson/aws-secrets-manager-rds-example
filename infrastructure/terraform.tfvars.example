@@ -1,0 +1,36 @@
+# Copy to terraform.tfvars and adjust as needed. These values apply to every workspace;
+# per-stage differences go in the `stages` map (keyed by workspace name).
+aws_region   = "us-east-1"
+project_name = "app"
+
+# Who may connect on port 5432.
+allowed_cidr_blocks = ["203.0.113.10/32"]
+# allowed_security_group_ids = ["sg-0123456789abcdef0"]
+
+# Leave unset to use the default VPC and all of its subnets.
+# vpc_id     = "vpc-0123456789abcdef0"
+# subnet_ids = ["subnet-aaa", "subnet-bbb"]
+
+db_name        = "appdb"
+db_username    = "postgres_admin"
+engine_version = "17"
+
+# Daily automated backup window and weekly maintenance, both in UTC; they must not overlap.
+backup_window      = "01:30-03:30"
+maintenance_window = "sun:05:30-sun:06:30"
+
+# Secrets Manager rotates the master password on this schedule (null = leave it to RDS).
+master_password_rotation_days = 7
+
+# stages = {
+#   development = { instance_class = "db.t4g.micro",  allocated_storage = 20, max_allocated_storage = 50,  multi_az = false, backup_retention_period = 1,  deletion_protection = false, skip_final_snapshot = true,  performance_insights_enabled = false }
+#   staging     = { instance_class = "db.t4g.small",  allocated_storage = 20, max_allocated_storage = 100, multi_az = false, backup_retention_period = 7,  deletion_protection = false, skip_final_snapshot = true,  performance_insights_enabled = true }
+#   production  = { instance_class = "db.t4g.medium", allocated_storage = 50, max_allocated_storage = 500, multi_az = true,  backup_retention_period = 30, deletion_protection = true,  skip_final_snapshot = false, performance_insights_enabled = true }
+# }
+
+# Application user with its own secret, rotated by AWS's alternating-users Lambda.
+# Turn rotation on per stage after scripts/create-app-user.sh has created the user.
+app_username                       = "app_user"
+app_user_rotation_enabled          = false
+app_user_rotation_days             = 7
+create_secretsmanager_vpc_endpoint = true # false if the VPC already has a Secrets Manager endpoint
