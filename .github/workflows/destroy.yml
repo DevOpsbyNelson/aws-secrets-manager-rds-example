@@ -105,6 +105,9 @@ jobs:
         run: |
           VAR_FILE_ARGS=()
           [ -n "${TFVARS_FILE:-}" ] && VAR_FILE_ARGS=("-var-file=$TFVARS_FILE")
+          # A database a cancelled run created outside the state is imported, so it is destroyed too.
+          bash infrastructure/scripts/terraform-init.sh
+          bash infrastructure/scripts/recover-db-state.sh
           bash infrastructure/scripts/terraform-run.sh apply -input=false -auto-approve \
             -target=module.postgres.aws_db_instance.this "${VAR_FILE_ARGS[@]}"
           bash infrastructure/scripts/terraform-run.sh destroy -input=false -auto-approve "${VAR_FILE_ARGS[@]}"

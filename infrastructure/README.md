@@ -33,7 +33,7 @@ infrastructure/
 │   ├── terraform-init.sh          # tofu init with the S3 backend + selects workspace
 │   ├── terraform-run.sh           # init, then any tofu command for ENVIRONMENT
 │   ├── deploy.sh                  # non-interactive plan/apply/destroy (used by CI)
-│   ├── recover-tainted-db.sh      # keeps a healthy DB tainted by a failed apply from being replaced
+│   ├── recover-db-state.sh        # keeps a DB that a failed/cancelled run left tainted or outside the state
 │   ├── rotate-secret.sh           # rotates a secret now and waits for it (used by rotate.yml)
 │   └── ci-write-env.sh            # CI: turns environment secrets into the files the scripts read
 ├── modules/network/          # private VPC per stage: isolated subnets, flow logs (when vpc_id is null)
