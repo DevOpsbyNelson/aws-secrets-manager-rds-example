@@ -33,12 +33,17 @@ resource "aws_db_instance" "this" {
   port     = var.port
 
   # RDS generates the password and stores it in Secrets Manager; it never enters the state.
-  manage_master_user_password = true
+  manage_master_user_password   = true
+  master_user_secret_kms_key_id = aws_kms_key.this.arn
+
+  # Also allow short-lived IAM tokens instead of passwords (grant rds_iam to a user to use it).
+  iam_database_authentication_enabled = true
 
   allocated_storage     = var.allocated_storage
   max_allocated_storage = var.max_allocated_storage
   storage_type          = "gp3"
   storage_encrypted     = true
+  kms_key_id            = aws_kms_key.this.arn
 
   db_subnet_group_name   = aws_db_subnet_group.this.name
   vpc_security_group_ids = [aws_security_group.this.id]
@@ -56,6 +61,10 @@ resource "aws_db_instance" "this" {
   allow_major_version_upgrade = false
 
   performance_insights_enabled    = var.performance_insights_enabled
+  performance_insights_kms_key_id = var.performance_insights_enabled ? aws_kms_key.this.arn : null
+
+  monitoring_interval             = var.monitoring_interval
+  monitoring_role_arn             = one(aws_iam_role.monitoring[*].arn)
   enabled_cloudwatch_logs_exports = ["postgresql", "upgrade"]
 
   deletion_protection       = var.deletion_protection

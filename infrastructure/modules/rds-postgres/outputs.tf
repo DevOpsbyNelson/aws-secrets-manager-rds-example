@@ -48,6 +48,11 @@ output "rotation_function_arn" {
   value       = one(aws_serverlessapplicationrepository_cloudformation_stack.rotation[*].outputs["RotationLambdaARN"])
 }
 
+output "kms_key_arn" {
+  description = "Customer-managed KMS key for storage, Performance Insights and both secrets."
+  value       = aws_kms_key.this.arn
+}
+
 output "instance_identifier" {
   description = "Identifier of the DB instance."
   value       = aws_db_instance.this.identifier

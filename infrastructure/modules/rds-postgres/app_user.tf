@@ -36,6 +36,7 @@ resource "aws_secretsmanager_secret" "app_user" {
   name                    = "${var.name}-postgres-${var.app_username}"
   description             = "Credentials of PostgreSQL user ${var.app_username} on ${var.name}; rotated by ${local.rotation_name}."
   recovery_window_in_days = var.secret_recovery_window_days
+  kms_key_id              = aws_kms_key.this.arn
 }
 
 resource "aws_secretsmanager_secret_version" "app_user" {
@@ -61,6 +62,7 @@ resource "aws_secretsmanager_secret_version" "app_user" {
 # --- Rotation function (AWS Serverless Application Repository) -----------------------
 
 resource "aws_security_group" "rotation_lambda" {
+  #checkov:skip=CKV2_AWS_5:Attached to the rotation Lambda through the SAR stack's vpcSecurityGroupIds parameter, which Checkov cannot follow.
   count = local.app_user_enabled ? 1 : 0
 
   name        = "${local.rotation_name}-lambda"
@@ -103,7 +105,8 @@ resource "aws_serverlessapplicationrepository_cloudformation_stack" "rotation" {
     vpcSubnetIds          = join(",", var.subnet_ids)
     vpcSecurityGroupIds   = aws_security_group.rotation_lambda[0].id
     masterSecretArn       = aws_db_instance.this.master_user_secret[0].secret_arn
-    masterSecretKmsKeyArn = aws_db_instance.this.master_user_secret[0].kms_key_id
+    masterSecretKmsKeyArn = aws_kms_key.this.arn # the function decrypts the master secret...
+    kmsKeyArn             = aws_kms_key.this.arn # ...and reads/writes the app user secret
     excludeCharacters     = "/@\"'\\ "
   }
 }

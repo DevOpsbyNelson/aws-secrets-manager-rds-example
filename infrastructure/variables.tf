@@ -124,6 +124,7 @@ variable "stages" {
     deletion_protection          = bool   # block `tofu destroy`
     skip_final_snapshot          = bool   # false = take a snapshot before deleting
     performance_insights_enabled = bool
+    monitoring_interval          = number # enhanced monitoring, seconds (0 = off)
   }))
 
   default = {
@@ -136,6 +137,7 @@ variable "stages" {
       deletion_protection          = false
       skip_final_snapshot          = true
       performance_insights_enabled = false
+      monitoring_interval          = 0
     }
     staging = {
       instance_class               = "db.t4g.small"
@@ -146,6 +148,7 @@ variable "stages" {
       deletion_protection          = false
       skip_final_snapshot          = true
       performance_insights_enabled = true
+      monitoring_interval          = 0
     }
     production = {
       instance_class               = "db.t4g.medium"
@@ -156,6 +159,7 @@ variable "stages" {
       deletion_protection          = true
       skip_final_snapshot          = false
       performance_insights_enabled = true
+      monitoring_interval          = 60
     }
   }
 }

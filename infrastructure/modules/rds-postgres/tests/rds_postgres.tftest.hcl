@@ -2,6 +2,25 @@
 # nothing is created. Run from modules/rds-postgres/: tofu init && tofu test
 
 mock_provider "aws" {
+  mock_resource "aws_kms_key" {
+    defaults = {
+      arn    = "arn:aws:kms:us-east-1:123456789012:key/11111111-2222-3333-4444-555555555555"
+      key_id = "11111111-2222-3333-4444-555555555555"
+    }
+  }
+
+  mock_resource "aws_iam_role" {
+    defaults = {
+      arn = "arn:aws:iam::123456789012:role/mock"
+    }
+  }
+
+  mock_data "aws_caller_identity" {
+    defaults = {
+      account_id = "123456789012"
+    }
+  }
+
   mock_resource "aws_db_instance" {
     defaults = {
       master_user_secret = [{
@@ -28,6 +47,7 @@ mock_provider "aws" {
 
   mock_data "aws_partition" {
     defaults = {
+      partition  = "aws"
       dns_suffix = "amazonaws.com"
     }
   }
@@ -59,6 +79,11 @@ run "secure_defaults" {
   assert {
     condition     = aws_db_instance.this.manage_master_user_password == true
     error_message = "The master password must be managed by RDS in Secrets Manager."
+  }
+
+  assert {
+    condition     = aws_db_instance.this.iam_database_authentication_enabled
+    error_message = "IAM database authentication must be enabled."
   }
 
   assert {
@@ -301,4 +326,60 @@ run "rejects_bad_app_username" {
   }
 
   expect_failures = [var.app_username]
+}
+
+# --- Encryption and monitoring -------------------------------------------------
+
+run "customer_managed_kms_key_everywhere" {
+  variables {
+    app_username                 = "app_user"
+    performance_insights_enabled = true
+  }
+
+  assert {
+    condition     = aws_kms_key.this.enable_key_rotation && aws_kms_alias.this.name == "alias/app-test-postgres"
+    error_message = "The stage key must rotate yearly and have an alias."
+  }
+
+  assert {
+    condition = alltrue([
+      aws_db_instance.this.kms_key_id == aws_kms_key.this.arn,
+      aws_db_instance.this.performance_insights_kms_key_id == aws_kms_key.this.arn,
+      aws_db_instance.this.master_user_secret_kms_key_id == aws_kms_key.this.arn,
+      aws_secretsmanager_secret.app_user[0].kms_key_id == aws_kms_key.this.arn,
+    ])
+    error_message = "Storage, Performance Insights and both secrets must use the stage's KMS key."
+  }
+
+  assert {
+    condition     = aws_serverlessapplicationrepository_cloudformation_stack.rotation[0].parameters["kmsKeyArn"] == aws_kms_key.this.arn && aws_serverlessapplicationrepository_cloudformation_stack.rotation[0].parameters["masterSecretKmsKeyArn"] == aws_kms_key.this.arn
+    error_message = "The rotation function must be allowed to use the stage's KMS key."
+  }
+}
+
+run "enhanced_monitoring_on" {
+  command = plan
+
+  assert {
+    condition     = aws_db_instance.this.monitoring_interval == 60 && length(aws_iam_role.monitoring) == 1
+    error_message = "Enhanced monitoring runs every 60 seconds with its own role by default."
+  }
+
+  assert {
+    condition     = endswith(aws_iam_role_policy_attachment.monitoring[0].policy_arn, ":policy/service-role/AmazonRDSEnhancedMonitoringRole")
+    error_message = "The monitoring role uses AWS's RDS enhanced monitoring policy."
+  }
+}
+
+run "enhanced_monitoring_off" {
+  command = plan
+
+  variables {
+    monitoring_interval = 0
+  }
+
+  assert {
+    condition     = aws_db_instance.this.monitoring_interval == 0 && length(aws_iam_role.monitoring) == 0
+    error_message = "monitoring_interval = 0 turns enhanced monitoring off and creates no role."
+  }
 }

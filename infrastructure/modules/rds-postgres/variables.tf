@@ -219,6 +219,28 @@ variable "skip_final_snapshot" {
   default     = false
 }
 
+variable "monitoring_interval" {
+  description = "Enhanced monitoring interval in seconds (0 = off; 1, 5, 10, 15, 30 or 60)."
+  type        = number
+  default     = 60
+
+  validation {
+    condition     = contains([0, 1, 5, 10, 15, 30, 60], var.monitoring_interval)
+    error_message = "monitoring_interval must be 0, 1, 5, 10, 15, 30 or 60."
+  }
+}
+
+variable "kms_deletion_window_days" {
+  description = "Days before a deleted KMS key is really gone (7-30). Data encrypted with it can't be read afterwards."
+  type        = number
+  default     = 30
+
+  validation {
+    condition     = var.kms_deletion_window_days >= 7 && var.kms_deletion_window_days <= 30
+    error_message = "kms_deletion_window_days must be between 7 and 30."
+  }
+}
+
 variable "performance_insights_enabled" {
   description = "Turn on Performance Insights."
   type        = bool

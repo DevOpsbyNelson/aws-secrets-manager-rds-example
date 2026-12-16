@@ -29,6 +29,8 @@ locals {
   rotation_stack_arns   = [for n in local.rotation_names : "arn:aws:cloudformation:*:${local.account_id}:stack/serverlessrepo-${n}/*"]
   rotation_role_arns    = [for n in local.rotation_names : "arn:aws:iam::${local.account_id}:role/serverlessrepo-${n}-*"]
   rotation_application  = "arn:aws:serverlessrepo:us-east-1:297356227824:applications/SecretsManagerRDSPostgreSQLRotationMultiUser"
+
+  monitoring_role_arns = [for p in local.name_prefixes : "arn:aws:iam::${local.account_id}:role/${p}-monitoring"]
 }
 
 # One GitHub OIDC provider per AWS account. With create_oidc_provider = false the existing one is used.
@@ -95,6 +97,14 @@ resource "aws_iam_role_policy" "deploy" {
         ]])
       },
       {
+        # Engine catalog lookups: these actions don't support resource-level permissions.
+        Sid      = "RdsCatalogRead"
+        Effect   = "Allow"
+        Action   = ["rds:DescribeDBEngineVersions", "rds:DescribeOrderableDBInstanceOptions"]
+        Resource = "*"
+      },
+      {
+        # Reads of this project's own resources only.
         Sid    = "RdsRead"
         Effect = "Allow"
         Action = [
@@ -102,12 +112,15 @@ resource "aws_iam_role_policy" "deploy" {
           "rds:DescribeDBSubnetGroups",
           "rds:DescribeDBParameterGroups",
           "rds:DescribeDBParameters",
-          "rds:DescribeDBEngineVersions",
-          "rds:DescribeOrderableDBInstanceOptions",
           "rds:DescribeDBSnapshots",
           "rds:ListTagsForResource",
         ]
-        Resource = "*"
+        Resource = flatten([for p in local.name_prefixes : [
+          "${local.rds_arn}:db:${p}",
+          "${local.rds_arn}:subgrp:${p}",
+          "${local.rds_arn}:pg:${p}*",
+          "${local.rds_arn}:snapshot:${p}*",
+        ]])
       },
       {
         # Only this project's per-stage instances, subnet groups, parameter groups and final snapshots.
@@ -157,11 +170,62 @@ resource "aws_iam_role_policy" "deploy" {
         Resource = "arn:aws:secretsmanager:*:${local.account_id}:secret:rds!*"
       },
       {
+        # Each stage's customer-managed key is created tagged Project=<project_name> (provider default_tags).
+        Sid       = "KmsCreateProjectKey"
+        Effect    = "Allow"
+        Action    = ["kms:CreateKey"]
+        Resource  = "*" # CreateKey has no resource to scope to; the tag condition limits it
+        Condition = { StringEquals = { "aws:RequestTag/Project" = var.project_name } }
+      },
+      {
+        Sid       = "KmsTagProjectKey"
+        Effect    = "Allow"
+        Action    = ["kms:TagResource"]
+        Resource  = "arn:aws:kms:*:${local.account_id}:key/*"
+        Condition = { StringEquals = { "aws:RequestTag/Project" = var.project_name } }
+      },
+      {
+        # Manage only keys carrying this project's tag.
+        Sid    = "KmsManageProjectKeys"
+        Effect = "Allow"
+        Action = [
+          "kms:DescribeKey",
+          "kms:GetKeyPolicy",
+          "kms:PutKeyPolicy",
+          "kms:GetKeyRotationStatus",
+          "kms:EnableKeyRotation",
+          "kms:ListResourceTags",
+          "kms:UntagResource",
+          "kms:ScheduleKeyDeletion",
+          "kms:CreateAlias",
+          "kms:DeleteAlias",
+          "kms:UpdateAlias",
+          "kms:CreateGrant",
+          "kms:Encrypt",
+          "kms:Decrypt",
+          "kms:GenerateDataKey",
+        ]
+        Resource  = "arn:aws:kms:*:${local.account_id}:key/*"
+        Condition = { StringEquals = { "aws:ResourceTag/Project" = var.project_name } }
+      },
+      {
+        Sid      = "KmsProjectAliases"
+        Effect   = "Allow"
+        Action   = ["kms:CreateAlias", "kms:DeleteAlias", "kms:UpdateAlias"]
+        Resource = [for p in local.name_prefixes : "arn:aws:kms:*:${local.account_id}:alias/${p}"]
+      },
+      {
+        Sid      = "KmsListAliases"
+        Effect   = "Allow"
+        Action   = ["kms:ListAliases"]
+        Resource = "*" # no resource-level permissions
+      },
+      {
         # Encrypted storage and the master secret use the AWS-managed KMS keys, only through RDS/Secrets Manager.
         Sid      = "KmsViaServices"
         Effect   = "Allow"
         Action   = ["kms:DescribeKey", "kms:CreateGrant", "kms:Decrypt", "kms:GenerateDataKey"]
-        Resource = "*"
+        Resource = "arn:aws:kms:*:${local.account_id}:key/*"
         Condition = {
           StringLike = {
             "kms:ViaService" = ["rds.*.amazonaws.com", "secretsmanager.*.amazonaws.com"]
@@ -169,9 +233,22 @@ resource "aws_iam_role_policy" "deploy" {
         }
       },
       {
-        Sid      = "Ec2Read"
-        Effect   = "Allow"
-        Action   = ["ec2:Describe*"]
+        # EC2 Describe actions don't support resource-level permissions.
+        Sid    = "Ec2Read"
+        Effect = "Allow"
+        Action = [
+          "ec2:DescribeAccountAttributes",
+          "ec2:DescribeAvailabilityZones",
+          "ec2:DescribeVpcs",
+          "ec2:DescribeVpcAttribute",
+          "ec2:DescribeSubnets",
+          "ec2:DescribeSecurityGroups",
+          "ec2:DescribeSecurityGroupRules",
+          "ec2:DescribeNetworkInterfaces",
+          "ec2:DescribeVpcEndpoints",
+          "ec2:DescribeVpcEndpointServices",
+          "ec2:DescribePrefixLists",
+        ]
         Resource = "*"
       },
       {
@@ -302,6 +379,38 @@ resource "aws_iam_role_policy" "deploy" {
         Condition = {
           StringEquals = { "iam:PassedToService" = "lambda.amazonaws.com" }
         }
+      },
+      {
+        # Enhanced monitoring role (<prefix>-monitoring), limited to AWS's RDS monitoring policy.
+        Sid    = "MonitoringRole"
+        Effect = "Allow"
+        Action = [
+          "iam:CreateRole",
+          "iam:DeleteRole",
+          "iam:GetRole",
+          "iam:TagRole",
+          "iam:UntagRole",
+          "iam:ListRolePolicies",
+          "iam:ListAttachedRolePolicies",
+          "iam:ListInstanceProfilesForRole",
+        ]
+        Resource = local.monitoring_role_arns
+      },
+      {
+        Sid      = "MonitoringRolePolicy"
+        Effect   = "Allow"
+        Action   = ["iam:AttachRolePolicy", "iam:DetachRolePolicy"]
+        Resource = local.monitoring_role_arns
+        Condition = {
+          ArnEquals = { "iam:PolicyARN" = "arn:aws:iam::aws:policy/service-role/AmazonRDSEnhancedMonitoringRole" }
+        }
+      },
+      {
+        Sid       = "MonitoringRolePassRole"
+        Effect    = "Allow"
+        Action    = ["iam:PassRole"]
+        Resource  = local.monitoring_role_arns
+        Condition = { StringEquals = { "iam:PassedToService" = "monitoring.rds.amazonaws.com" } }
       },
       {
         # Private Secrets Manager endpoint for the function.

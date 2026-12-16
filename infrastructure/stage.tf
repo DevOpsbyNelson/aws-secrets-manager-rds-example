@@ -15,6 +15,7 @@ locals {
     deletion_protection          = true
     skip_final_snapshot          = false
     performance_insights_enabled = false
+    monitoring_interval          = 0
   })
 }
 

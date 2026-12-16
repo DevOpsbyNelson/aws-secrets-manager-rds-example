@@ -58,6 +58,11 @@ output "rotation_function_arn" {
   value       = module.postgres.rotation_function_arn
 }
 
+output "kms_key_arn" {
+  description = "Customer-managed KMS key of this stage (storage, Performance Insights, both secrets)."
+  value       = module.postgres.kms_key_arn
+}
+
 output "security_group_id" {
   description = "Security group attached to the instance."
   value       = module.postgres.security_group_id

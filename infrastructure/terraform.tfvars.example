@@ -23,9 +23,9 @@ maintenance_window = "sun:05:30-sun:06:30"
 master_password_rotation_days = 7
 
 # stages = {
-#   development = { instance_class = "db.t4g.micro",  allocated_storage = 20, max_allocated_storage = 50,  multi_az = false, backup_retention_period = 1,  deletion_protection = false, skip_final_snapshot = true,  performance_insights_enabled = false }
-#   staging     = { instance_class = "db.t4g.small",  allocated_storage = 20, max_allocated_storage = 100, multi_az = false, backup_retention_period = 7,  deletion_protection = false, skip_final_snapshot = true,  performance_insights_enabled = true }
-#   production  = { instance_class = "db.t4g.medium", allocated_storage = 50, max_allocated_storage = 500, multi_az = true,  backup_retention_period = 30, deletion_protection = true,  skip_final_snapshot = false, performance_insights_enabled = true }
+#   development = { instance_class = "db.t4g.micro",  allocated_storage = 20, max_allocated_storage = 50,  multi_az = false, backup_retention_period = 1,  deletion_protection = false, skip_final_snapshot = true,  performance_insights_enabled = false, monitoring_interval = 0 }
+#   staging     = { instance_class = "db.t4g.small",  allocated_storage = 20, max_allocated_storage = 100, multi_az = false, backup_retention_period = 7,  deletion_protection = false, skip_final_snapshot = true,  performance_insights_enabled = true, monitoring_interval = 0 }
+#   production  = { instance_class = "db.t4g.medium", allocated_storage = 50, max_allocated_storage = 500, multi_az = true,  backup_retention_period = 30, deletion_protection = true,  skip_final_snapshot = false, performance_insights_enabled = true, monitoring_interval = 60 }
 # }
 
 # Application user with its own secret, rotated by AWS's alternating-users Lambda.

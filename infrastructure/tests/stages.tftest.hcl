@@ -3,6 +3,32 @@
 # Run from infrastructure/: tofu init -backend=false && tofu test
 
 mock_provider "aws" {
+  mock_data "aws_partition" {
+    defaults = {
+      partition  = "aws"
+      dns_suffix = "amazonaws.com"
+    }
+  }
+
+  mock_resource "aws_kms_key" {
+    defaults = {
+      arn    = "arn:aws:kms:us-east-1:123456789012:key/11111111-2222-3333-4444-555555555555"
+      key_id = "11111111-2222-3333-4444-555555555555"
+    }
+  }
+
+  mock_resource "aws_iam_role" {
+    defaults = {
+      arn = "arn:aws:iam::123456789012:role/mock"
+    }
+  }
+
+  mock_data "aws_caller_identity" {
+    defaults = {
+      account_id = "123456789012"
+    }
+  }
+
   mock_data "aws_vpc" {
     defaults = {
       id = "vpc-0123456789abcdef0"
@@ -86,6 +112,11 @@ run "development" {
   }
 
   assert {
+    condition     = local.stage_settings.monitoring_interval == 0
+    error_message = "Enhanced monitoring is off in development."
+  }
+
+  assert {
     condition     = output.stage == "development"
     error_message = "Outputs must report the stage."
   }
@@ -129,6 +160,11 @@ run "production" {
   assert {
     condition     = module.postgres.deletion_protection == true && local.stage_settings.skip_final_snapshot == false
     error_message = "production must be protected from deletion and keep a final snapshot."
+  }
+
+  assert {
+    condition     = local.stage_settings.monitoring_interval == 60
+    error_message = "production must have 60-second enhanced monitoring."
   }
 }
 

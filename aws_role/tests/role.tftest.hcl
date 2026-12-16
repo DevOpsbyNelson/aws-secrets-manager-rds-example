@@ -87,6 +87,14 @@ run "deploy_policy_is_scoped" {
   }
 
   assert {
+    condition = alltrue([
+      for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement :
+      contains(["RdsCatalogRead", "Ec2Read", "KmsCreateProjectKey", "KmsListAliases"], s.Sid) if s.Resource == "*"
+    ])
+    error_message = "Only actions without resource-level permissions (RDS catalog, EC2 Describe, KMS CreateKey/ListAliases) may use Resource \"*\"."
+  }
+
+  assert {
     condition     = one([for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement : s.Resource if s.Sid == "MasterUserSecret"]) == "arn:aws:secretsmanager:*:123456789012:secret:rds!*"
     error_message = "Secrets Manager access must be limited to RDS-managed secrets."
   }
@@ -112,11 +120,11 @@ run "deploy_policy_is_scoped" {
       for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement : [
         for a in flatten([s.Action]) : !startswith(a, "iam:") || (
           a == "iam:CreateServiceLinkedRole" ? s.Condition.StringEquals["iam:AWSServiceName"] == "rds.amazonaws.com" :
-          alltrue([for r in flatten([s.Resource]) : can(regex("^arn:aws:iam::123456789012:role/serverlessrepo-app-(development|staging|production)-postgres-rotation-\\*$", r))])
+          alltrue([for r in flatten([s.Resource]) : can(regex("^arn:aws:iam::123456789012:role/(serverlessrepo-app-(development|staging|production)-postgres-rotation-\\*|app-(development|staging|production)-postgres-monitoring)$", r))])
         )
       ]
     ]))
-    error_message = "IAM actions are limited to RDS's service-linked role and the rotation function's own role."
+    error_message = "IAM actions are limited to RDS's service-linked role, the rotation function's role and the monitoring roles."
   }
 
   assert {
@@ -187,4 +195,26 @@ run "rejects_missing_state_buckets" {
   }
 
   expect_failures = [var.state_bucket_names]
+}
+
+run "kms_and_monitoring_are_scoped" {
+  assert {
+    condition     = one([for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement : s.Condition.StringEquals["aws:ResourceTag/Project"] if s.Sid == "KmsManageProjectKeys"]) == "app"
+    error_message = "KMS key management is limited to keys tagged with this project."
+  }
+
+  assert {
+    condition     = one([for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement : s.Condition.StringEquals["aws:RequestTag/Project"] if s.Sid == "KmsCreateProjectKey"]) == "app"
+    error_message = "New KMS keys must be tagged with this project."
+  }
+
+  assert {
+    condition     = one([for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement : s.Condition.ArnEquals["iam:PolicyARN"] if s.Sid == "MonitoringRolePolicy"]) == "arn:aws:iam::aws:policy/service-role/AmazonRDSEnhancedMonitoringRole"
+    error_message = "The monitoring role may only get AWS's RDS enhanced monitoring policy."
+  }
+
+  assert {
+    condition     = one([for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement : s.Condition.StringEquals["iam:PassedToService"] if s.Sid == "MonitoringRolePassRole"]) == "monitoring.rds.amazonaws.com"
+    error_message = "The monitoring role may only be passed to RDS monitoring."
+  }
 }
