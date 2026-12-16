@@ -220,8 +220,8 @@ run "kms_and_monitoring_are_scoped" {
   }
 
   assert {
-    condition     = one([for s in local.deploy_statements : s.Condition.StringEquals["iam:PassedToService"] if s.Sid == "MonitoringRolePassRole"]) == "monitoring.rds.amazonaws.com"
-    error_message = "The monitoring role may only be passed to RDS monitoring."
+    condition     = one([for s in local.deploy_statements : s.Condition.StringEquals["iam:PassedToService"] if s.Sid == "MonitoringRolePassRole"]) == ["rds.amazonaws.com", "monitoring.rds.amazonaws.com"]
+    error_message = "The monitoring role may only be passed to RDS (and RDS monitoring)."
   }
 }
 

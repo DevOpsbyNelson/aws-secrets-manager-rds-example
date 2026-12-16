@@ -410,11 +410,12 @@ locals {
       }
     },
     {
+      # CreateDBInstance/ModifyDBInstance pass the role as rds.amazonaws.com; RDS monitoring then assumes it.
       Sid       = "MonitoringRolePassRole"
       Effect    = "Allow"
       Action    = ["iam:PassRole"]
       Resource  = local.monitoring_role_arns
-      Condition = { StringEquals = { "iam:PassedToService" = "monitoring.rds.amazonaws.com" } }
+      Condition = { StringEquals = { "iam:PassedToService" = ["rds.amazonaws.com", "monitoring.rds.amazonaws.com"] } }
     },
     {
       # Private Secrets Manager endpoint for the function.
