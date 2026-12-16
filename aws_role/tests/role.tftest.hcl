@@ -359,3 +359,16 @@ run "rotation_function_role_only_through_cloudformation" {
     error_message = "The rotation function's role (named by CloudFormation) may only be managed through CloudFormation."
   }
 }
+
+run "rotation_logs_are_read_only_and_scoped" {
+  command = plan
+
+  assert {
+    condition = alltrue([
+      for s in local.deploy_statements :
+      s.Action == ["logs:FilterLogEvents"] && alltrue([for r in s.Resource : can(regex(":log-group:/aws/lambda/marketplace-(development|staging|production)-postgres-rotation:[*]$", r))])
+      if s.Sid == "RotationFunctionLogs"
+    ])
+    error_message = "The deploy role may only read the stages' rotation function logs."
+  }
+}

@@ -1,0 +1,90 @@
+name: Rotate Secret
+
+# Rotates a stage's database secret now (instead of waiting for its 7-day schedule), waits until
+# the new version is AWSCURRENT and puts the rotation function's logs in the job summary.
+# No secret value is read: progress is followed through the secret's version stages.
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Stage whose secret to rotate
+        type: choice
+        options: [production, staging, development]
+        default: production
+      secret:
+        description: app_user (alternating-users Lambda) or master (rotated by RDS)
+        type: choice
+        options: [app_user, master]
+        default: app_user
+
+permissions: {}
+
+env:
+  TOFU_VERSION: "1.13.11"
+
+jobs:
+  # Strict mode: nothing touches AWS unless every check in tests.yml passed.
+  test:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/tests.yml
+
+  rotate:
+    name: Rotate ${{ inputs.secret }} (${{ inputs.environment }})
+    needs: test
+    if: needs.test.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write # allows the AWS OIDC step below to request a short-lived token
+    environment: ${{ inputs.environment }}
+    # Never at the same time as a deploy of the same stage.
+    concurrency:
+      group: deploy-${{ inputs.environment }}
+      cancel-in-progress: false
+    env:
+      ENVIRONMENT: ${{ inputs.environment }}
+      SECRET: ${{ inputs.secret }}
+    steps:
+      - name: Check required secrets
+        env:
+          AWS_DEPLOY_ROLE_ARN: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          REMOTE_STORAGE_AWS_S3_BUCKET: ${{ secrets.REMOTE_STORAGE_AWS_S3_BUCKET }}
+        run: |
+          [ -n "$AWS_DEPLOY_ROLE_ARN" ] && [ -n "$REMOTE_STORAGE_AWS_S3_BUCKET" ] || {
+            echo "::error::Missing AWS_DEPLOY_ROLE_ARN or REMOTE_STORAGE_* secrets for '$ENVIRONMENT'."
+            exit 1
+          }
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with:
+          tofu_version: ${{ env.TOFU_VERSION }}
+          tofu_wrapper: false # the script reads tofu's stdout directly
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION || 'us-east-1' }}
+
+      # The script reads the secret ARNs from the stage's state (tofu output).
+      - name: Write environment secrets
+        run: bash infrastructure/scripts/ci-write-env.sh
+        env:
+          REMOTE_STORAGE_AWS_S3_BUCKET: ${{ secrets.REMOTE_STORAGE_AWS_S3_BUCKET }}
+          REMOTE_STORAGE_AWS_REGION: ${{ secrets.REMOTE_STORAGE_AWS_REGION }}
+          REMOTE_STORAGE_AWS_S3_KEY: ${{ secrets.REMOTE_STORAGE_AWS_S3_KEY }}
+
+      - name: Rotate and wait
+        run: SUMMARY="$GITHUB_STEP_SUMMARY" bash infrastructure/scripts/rotate-secret.sh
+
+      - name: Remove secrets written to disk
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/remote-state.$ENVIRONMENT.env"
+          rm -rf infrastructure/.terraform

@@ -372,6 +372,13 @@ locals {
       Resource = local.rotation_function_arn
     },
     {
+      # Read-only: the Rotate Secret workflow shows the rotation function's logs (steps and ARNs, no passwords).
+      Sid      = "RotationFunctionLogs"
+      Effect   = "Allow"
+      Action   = ["logs:FilterLogEvents"]
+      Resource = [for n in local.rotation_names : "arn:aws:logs:*:${local.account_id}:log-group:/aws/lambda/${n}:*"]
+    },
+    {
       Sid      = "RotationFunctionLayers"
       Effect   = "Allow"
       Action   = ["lambda:GetLayerVersion"]
@@ -635,7 +642,7 @@ locals {
     "secrets-rotation" = [
       "MasterUserSecret", "AppUserSecret",
       "RotationApplication", "RotationApplicationArtifacts", "RotationStack",
-      "RotationFunction", "RotationFunctionLayers", "RotationFunctionRole", "RotationFunctionPassRole",
+      "RotationFunction", "RotationFunctionLogs", "RotationFunctionLayers", "RotationFunctionRole", "RotationFunctionPassRole",
     ]
   }
 

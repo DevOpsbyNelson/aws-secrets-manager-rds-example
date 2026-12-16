@@ -34,6 +34,7 @@ infrastructure/
 │   ├── terraform-run.sh           # init, then any tofu command for ENVIRONMENT
 │   ├── deploy.sh                  # non-interactive plan/apply/destroy (used by CI)
 │   ├── recover-tainted-db.sh      # keeps a healthy DB tainted by a failed apply from being replaced
+│   ├── rotate-secret.sh           # rotates a secret now and waits for it (used by rotate.yml)
 │   └── ci-write-env.sh            # CI: turns environment secrets into the files the scripts read
 ├── modules/network/          # private VPC per stage: isolated subnets, flow logs (when vpc_id is null)
 └── modules/rds-postgres/     # reusable module
@@ -155,7 +156,7 @@ How the app user's rotation works:
 
 Set `app_user_rotation_enabled = false` to keep the user without rotating it, or `app_username = null` to skip the app user entirely.
 
-**Apps** must read the secret when they connect (or cache it for less than 7 days) and use **both** `username` and `password` from it, since the username alternates. To rotate by hand: `aws secretsmanager rotate-secret --secret-id <arn>`.
+**Apps** must read the secret when they connect (or cache it for less than 7 days) and use **both** `username` and `password` from it, since the username alternates. To rotate now: run the **Rotate Secret** workflow (or `ENVIRONMENT=<stage> SECRET=app_user ./scripts/rotate-secret.sh`).
 
 ## Connecting
 
@@ -205,6 +206,7 @@ The workflows live in `.github/workflows/` at the repository root.
 | `tests.yml` | every push and pull request; reused by `deploy.yml` and `create_role.yml` | `tofu fmt -check`, `validate` and `test` for `modules/network`, `modules/rds-postgres`, `infrastructure` and `aws_role`; unit tests of the `db_bootstrap` Lambda function; ShellCheck (`--severity=style`); Checkov on Terraform and the workflows (blocking); **All checks** summary job |
 | `deploy.yml` | push to `main` / `staging` / `dev` touching `infrastructure/` or `aws_role/`, or manual | runs the tests, brings the deploy role up to date (`create_role.yml`, apply), then `scripts/deploy.sh` for the branch's stage |
 | `destroy.yml` | manual, stage typed twice | turns off deletion protection, then destroys the stage |
+| `rotate.yml` | manual: stage + `app_user` or `master` | runs the tests, rotates the secret now, waits until the new version is `AWSCURRENT` and shows the rotation function's logs in the job summary (never reads a secret value) |
 | `create_role.yml` | manual; called by `deploy.yml` before every deploy | creates the deploy IAM role and state bucket (see [`aws_role/README.md`](../aws_role/README.md)) |
 
 | Branch | Stage (GitHub environment) |
@@ -214,7 +216,7 @@ The workflows live in `.github/workflows/` at the repository root.
 | `dev` | `development` |
 
 **Strict mode.** Nothing is deployed unless every check passes:
-- `deploy.yml`, `destroy.yml` and `create_role.yml` (plan, apply and destroy) run `tests.yml` first and only continue when all of its jobs succeed. No workflow touches AWS otherwise.
+- `deploy.yml`, `destroy.yml`, `rotate.yml` and `create_role.yml` (plan, apply and destroy) run `tests.yml` first and only continue when all of its jobs succeed. No workflow touches AWS otherwise.
 - Checkov is blocking. Accepted exceptions live in [`.checkov.yaml`](../.checkov.yaml) or inline `#checkov:skip=<ID>:<reason>` comments, each with its reason.
 - The deploy job checks its secrets first and fails in seconds if one is missing.
 - Destroying a stage or the role is gated too: if the code on the branch is broken, fix it (or run from a branch whose checks pass) before destroying.
