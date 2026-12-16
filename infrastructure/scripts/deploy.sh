@@ -30,4 +30,4 @@ if [ -n "${TFVARS_FILE:-}" ]; then
   TF_ARGS+=("-var-file=$TFVARS_FILE")
 fi
 
-exec "$SCRIPT_DIR/terraform-run.sh" "${TF_ARGS[@]}"
+exec bash "$SCRIPT_DIR/terraform-run.sh" "${TF_ARGS[@]}"

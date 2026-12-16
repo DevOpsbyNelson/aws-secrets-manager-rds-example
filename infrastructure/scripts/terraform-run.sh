@@ -12,7 +12,7 @@ if [ "$#" -eq 0 ]; then
   exit 1
 fi
 
-"$SCRIPT_DIR/terraform-init.sh"
+bash "$SCRIPT_DIR/terraform-init.sh"
 
 cd "$INFRA_DIR"
 

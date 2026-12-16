@@ -221,10 +221,10 @@ The workflows live in `.github/workflows/` at the repository root.
 | `dev` | `development` |
 
 **Strict mode.** Nothing is deployed unless every check passes:
-- `deploy.yml` and `create_role.yml` (plan/apply) run `tests.yml` first and only continue when all of its jobs succeed.
+- `deploy.yml`, `destroy.yml` and `create_role.yml` (plan, apply and destroy) run `tests.yml` first and only continue when all of its jobs succeed. No workflow touches AWS otherwise.
 - Checkov is blocking. Accepted exceptions live in [`.checkov.yaml`](../.checkov.yaml) or inline `#checkov:skip=<ID>:<reason>` comments, each with its reason.
 - The deploy job checks its secrets first and fails in seconds if one is missing.
-- `destroy.yml` and `create_role.yml` with `destroy` are not gated, so a stage or the role can always be removed.
+- Destroying a stage or the role is gated too: if the code on the branch is broken, fix it (or run from a branch whose checks pass) before destroying.
 - To also block merges, mark **All checks** as a required status check on `main`, `staging` and `dev` (Settings → Branches).
 
 The deploy job:

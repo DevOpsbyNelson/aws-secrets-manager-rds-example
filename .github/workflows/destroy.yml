@@ -21,8 +21,16 @@ env:
   TOFU_VERSION: "1.13.11"
 
 jobs:
+  # Strict mode: a stage is only destroyed when every check in tests.yml passed.
+  test:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/tests.yml
+
   destroy:
     name: destroy ${{ inputs.environment }}
+    needs: test
+    if: needs.test.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
@@ -38,7 +46,6 @@ jobs:
       ENVIRONMENT: ${{ inputs.environment }}
       CONFIRM: ${{ inputs.confirm }}
     steps:
-      # Not gated on the tests on purpose: a stage must be destroyable even when the code is broken.
       - name: Check confirmation and secrets
         env:
           AWS_DEPLOY_ROLE_ARN: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}

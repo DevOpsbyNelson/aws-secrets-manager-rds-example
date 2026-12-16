@@ -59,6 +59,17 @@ jobs:
         with:
           persist-credentials: false
 
+      # Git on Windows doesn't record the executable bit; a script committed as 100644 fails in CI
+      # with "Permission denied". common.sh is sourced, never executed, so it is exempt.
+      - name: Scripts are executable in git
+        run: |
+          BAD="$(git ls-files -s 'infrastructure/scripts/*.sh' | awk '$1 != "100755" && $4 !~ /common\.sh$/ {print $4}')"
+          if [ -n "$BAD" ]; then
+            echo "::error::Not executable in git (run: git update-index --chmod=+x <file>): $BAD"
+            exit 1
+          fi
+          echo "All scripts are executable."
+
       # shellcheck is preinstalled on ubuntu-latest. --severity=style is its strictest level.
       - name: ShellCheck
         working-directory: infrastructure/scripts

@@ -19,7 +19,7 @@ for cmd in aws jq psql "$TF_BIN"; do
   command -v "$cmd" >/dev/null || { echo "ERROR: $cmd is required" >&2; exit 1; }
 done
 
-"$SCRIPT_DIR/terraform-init.sh" >/dev/null
+bash "$SCRIPT_DIR/terraform-init.sh" >/dev/null
 cd "$INFRA_DIR"
 
 output() { "$TF_BIN" output -raw "$1"; }

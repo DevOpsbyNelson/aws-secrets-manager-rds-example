@@ -43,8 +43,7 @@ on:
 permissions: {}
 
 jobs:
-  # Strict mode: the role is only planned/applied when every check passes. destroy is not gated,
-  # so the role can always be removed.
+  # Strict mode: plan, apply and destroy only run when every check in tests.yml passed.
   test:
     permissions:
       contents: read
@@ -53,7 +52,7 @@ jobs:
   role:
     name: ${{ inputs.action }} deploy role
     needs: test
-    if: always() && (needs.test.result == 'success' || inputs.action == 'destroy')
+    if: needs.test.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: read
