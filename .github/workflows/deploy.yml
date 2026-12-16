@@ -53,7 +53,8 @@ jobs:
 
   deploy:
     needs: [stage, test]
-    if: needs.stage.outputs.environment != ''
+    # Strict mode: only when every check in tests.yml passed (its "All checks" job included).
+    if: needs.test.result == 'success' && needs.stage.outputs.environment != ''
     permissions:
       contents: read
       id-token: write # allows the AWS OIDC step below to request a short-lived token
@@ -68,6 +69,28 @@ jobs:
       ENVIRONMENT: ${{ needs.stage.outputs.environment }}
       ACTION: ${{ inputs.action || 'apply' }}
     steps:
+      # Fail in seconds with a clear message instead of an empty role-to-assume being retried.
+      - name: Check required secrets
+        env:
+          AWS_DEPLOY_ROLE_ARN: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          REMOTE_STORAGE_AWS_S3_BUCKET: ${{ secrets.REMOTE_STORAGE_AWS_S3_BUCKET }}
+          REMOTE_STORAGE_AWS_REGION: ${{ secrets.REMOTE_STORAGE_AWS_REGION }}
+          REMOTE_STORAGE_AWS_S3_KEY: ${{ secrets.REMOTE_STORAGE_AWS_S3_KEY }}
+        run: |
+          MISSING=""
+          [ -n "$AWS_DEPLOY_ROLE_ARN" ] || MISSING="$MISSING AWS_DEPLOY_ROLE_ARN(repository secret)"
+          for NAME in REMOTE_STORAGE_AWS_S3_BUCKET REMOTE_STORAGE_AWS_REGION REMOTE_STORAGE_AWS_S3_KEY; do
+            [ -n "${!NAME}" ] || MISSING="$MISSING $NAME(environment '$ENVIRONMENT')"
+          done
+          if [ -n "$MISSING" ]; then
+            echo "::error::Missing secrets:$MISSING. AWS_DEPLOY_ROLE_ARN is printed by the Create Deploy Role run."
+            exit 1
+          fi
+          case "$AWS_DEPLOY_ROLE_ARN" in
+            arn:aws:iam::*:role/*) ;;
+            *) echo "::error::AWS_DEPLOY_ROLE_ARN is not an IAM role ARN (arn:aws:iam::<account>:role/<name>)."; exit 1 ;;
+          esac
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

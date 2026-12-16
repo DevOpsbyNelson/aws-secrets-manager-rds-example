@@ -209,7 +209,7 @@ The workflows live in `.github/workflows/` at the repository root.
 
 | Workflow | Trigger | What it does |
 |---|---|---|
-| `tests.yml` | every push and pull request; reused by `deploy.yml` | `tofu fmt -check`, `validate` and `test` for `modules/rds-postgres`, `infrastructure` and `aws_role`; ShellCheck; Checkov scan (report-only) |
+| `tests.yml` | every push and pull request; reused by `deploy.yml` and `create_role.yml` | `tofu fmt -check`, `validate` and `test` for `modules/rds-postgres`, `infrastructure` and `aws_role`; ShellCheck (`--severity=style`); Checkov on Terraform and the workflows (blocking); **All checks** summary job |
 | `deploy.yml` | push to `main` / `staging` / `dev` touching `infrastructure/`, or manual | runs the tests, then `scripts/deploy.sh` for the branch's stage |
 | `destroy.yml` | manual, stage typed twice | turns off deletion protection, then destroys the stage |
 | `create_role.yml` | manual | creates the deploy IAM role and state bucket (see [`aws_role/README.md`](../aws_role/README.md)) |
@@ -219,6 +219,13 @@ The workflows live in `.github/workflows/` at the repository root.
 | `main` | `production` |
 | `staging` | `staging` |
 | `dev` | `development` |
+
+**Strict mode.** Nothing is deployed unless every check passes:
+- `deploy.yml` and `create_role.yml` (plan/apply) run `tests.yml` first and only continue when all of its jobs succeed.
+- Checkov is blocking. Accepted exceptions live in [`.checkov.yaml`](../.checkov.yaml) or inline `#checkov:skip=<ID>:<reason>` comments, each with its reason.
+- The deploy job checks its secrets first and fails in seconds if one is missing.
+- `destroy.yml` and `create_role.yml` with `destroy` are not gated, so a stage or the role can always be removed.
+- To also block merges, mark **All checks** as a required status check on `main`, `staging` and `dev` (Settings → Branches).
 
 The deploy job:
 - uses the GitHub environment of the same name (its secrets and protection rules);

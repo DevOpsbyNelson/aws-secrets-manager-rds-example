@@ -1,0 +1,15 @@
+# Checkov settings, used by .github/workflows/tests.yml. The scan is blocking: any failed
+# check stops the pipeline (and therefore every deploy).
+#
+# Accepted exceptions go here with their reason, or inline next to the resource:
+#   #checkov:skip=<CHECK_ID>:<reason>
+framework:
+  - terraform
+  - github_actions
+skip-check:
+  # SLSA provenance rule: "workflow_dispatch inputs MUST be empty". Not applicable: the inputs are
+  # operational controls (plan/apply, destroy confirmation, role name), not build parameters,
+  # and no build artifacts are produced.
+  - CKV_GHA_7
+soft-fail: false
+compact: true

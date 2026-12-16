@@ -2,6 +2,12 @@
 # needed, nothing is created. Run from aws_role/: tofu init -backend=false && tofu test
 
 mock_provider "aws" {
+  mock_resource "aws_iam_policy" {
+    defaults = {
+      arn = "arn:aws:iam::123456789012:policy/mock"
+    }
+  }
+
   mock_data "aws_caller_identity" {
     defaults = {
       account_id = "123456789012"
@@ -70,7 +76,7 @@ run "reuses_existing_oidc_provider" {
 
 run "deploy_policy_is_scoped" {
   assert {
-    condition = one([for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement : s.Resource if s.Sid == "StateObjects"]) == [
+    condition = one([for s in local.deploy_statements : s.Resource if s.Sid == "StateObjects"]) == [
       "arn:aws:s3:::acme-tfstate/env:/*",
       "arn:aws:s3:::acme-tfstate/rds-postgres/terraform.tfstate",
       "arn:aws:s3:::acme-tfstate/rds-postgres/terraform.tfstate.tflock",
@@ -80,7 +86,7 @@ run "deploy_policy_is_scoped" {
 
   assert {
     condition = alltrue([
-      for r in one([for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement : s.Resource if s.Sid == "RdsManage"]) :
+      for r in one([for s in local.deploy_statements : s.Resource if s.Sid == "RdsManage"]) :
       can(regex("^arn:aws:rds:\\*:123456789012:(db|subgrp|pg|snapshot):app-(development|staging|production)-postgres", r))
     ])
     error_message = "RDS changes must be limited to this project's per-stage resources."
@@ -88,20 +94,20 @@ run "deploy_policy_is_scoped" {
 
   assert {
     condition = alltrue([
-      for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement :
+      for s in local.deploy_statements :
       contains(["RdsCatalogRead", "Ec2Read", "KmsCreateProjectKey", "KmsListAliases"], s.Sid) if s.Resource == "*"
     ])
     error_message = "Only actions without resource-level permissions (RDS catalog, EC2 Describe, KMS CreateKey/ListAliases) may use Resource \"*\"."
   }
 
   assert {
-    condition     = one([for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement : s.Resource if s.Sid == "MasterUserSecret"]) == "arn:aws:secretsmanager:*:123456789012:secret:rds!*"
+    condition     = one([for s in local.deploy_statements : s.Resource if s.Sid == "MasterUserSecret"]) == "arn:aws:secretsmanager:*:123456789012:secret:rds!*"
     error_message = "Secrets Manager access must be limited to RDS-managed secrets."
   }
 
   assert {
     condition = contains(
-      one([for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement : s.Action if s.Sid == "MasterUserSecret"]),
+      one([for s in local.deploy_statements : s.Action if s.Sid == "MasterUserSecret"]),
       "secretsmanager:RotateSecret",
     )
     error_message = "The role must be able to set the rotation schedule."
@@ -109,7 +115,7 @@ run "deploy_policy_is_scoped" {
 
   assert {
     condition = alltrue([
-      for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement :
+      for s in local.deploy_statements :
       !(contains(flatten([s.Action]), "s3:*") || contains(flatten([s.Action]), "rds:*"))
     ])
     error_message = "No wildcard s3:* or rds:* actions."
@@ -117,7 +123,7 @@ run "deploy_policy_is_scoped" {
 
   assert {
     condition = alltrue(flatten([
-      for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement : [
+      for s in local.deploy_statements : [
         for a in flatten([s.Action]) : !startswith(a, "iam:") || (
           a == "iam:CreateServiceLinkedRole" ? s.Condition.StringEquals["iam:AWSServiceName"] == "rds.amazonaws.com" :
           alltrue([for r in flatten([s.Resource]) : can(regex("^arn:aws:iam::123456789012:role/(serverlessrepo-app-(development|staging|production)-postgres-rotation-\\*|app-(development|staging|production)-postgres-monitoring)$", r))])
@@ -128,12 +134,12 @@ run "deploy_policy_is_scoped" {
   }
 
   assert {
-    condition     = one([for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement : s.Condition.StringEquals["iam:PassedToService"] if s.Sid == "RotationFunctionPassRole"]) == "lambda.amazonaws.com"
+    condition     = one([for s in local.deploy_statements : s.Condition.StringEquals["iam:PassedToService"] if s.Sid == "RotationFunctionPassRole"]) == "lambda.amazonaws.com"
     error_message = "The rotation role may only be passed to Lambda."
   }
 
   assert {
-    condition = one([for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement : s.Resource if s.Sid == "AppUserSecret"]) == [
+    condition = one([for s in local.deploy_statements : s.Resource if s.Sid == "AppUserSecret"]) == [
       "arn:aws:secretsmanager:*:123456789012:secret:app-development-postgres-*",
       "arn:aws:secretsmanager:*:123456789012:secret:app-staging-postgres-*",
       "arn:aws:secretsmanager:*:123456789012:secret:app-production-postgres-*",
@@ -142,7 +148,7 @@ run "deploy_policy_is_scoped" {
   }
 
   assert {
-    condition = one([for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement : s.Resource if s.Sid == "RotationFunction"]) == [
+    condition = one([for s in local.deploy_statements : s.Resource if s.Sid == "RotationFunction"]) == [
       "arn:aws:lambda:*:123456789012:function:app-development-postgres-rotation",
       "arn:aws:lambda:*:123456789012:function:app-staging-postgres-rotation",
       "arn:aws:lambda:*:123456789012:function:app-production-postgres-rotation",
@@ -199,22 +205,63 @@ run "rejects_missing_state_buckets" {
 
 run "kms_and_monitoring_are_scoped" {
   assert {
-    condition     = one([for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement : s.Condition.StringEquals["aws:ResourceTag/Project"] if s.Sid == "KmsManageProjectKeys"]) == "app"
+    condition     = one([for s in local.deploy_statements : s.Condition.StringEquals["aws:ResourceTag/Project"] if s.Sid == "KmsManageProjectKeys"]) == "app"
     error_message = "KMS key management is limited to keys tagged with this project."
   }
 
   assert {
-    condition     = one([for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement : s.Condition.StringEquals["aws:RequestTag/Project"] if s.Sid == "KmsCreateProjectKey"]) == "app"
+    condition     = one([for s in local.deploy_statements : s.Condition.StringEquals["aws:RequestTag/Project"] if s.Sid == "KmsCreateProjectKey"]) == "app"
     error_message = "New KMS keys must be tagged with this project."
   }
 
   assert {
-    condition     = one([for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement : s.Condition.ArnEquals["iam:PolicyARN"] if s.Sid == "MonitoringRolePolicy"]) == "arn:aws:iam::aws:policy/service-role/AmazonRDSEnhancedMonitoringRole"
+    condition     = one([for s in local.deploy_statements : s.Condition.ArnEquals["iam:PolicyARN"] if s.Sid == "MonitoringRolePolicy"]) == "arn:aws:iam::aws:policy/service-role/AmazonRDSEnhancedMonitoringRole"
     error_message = "The monitoring role may only get AWS's RDS enhanced monitoring policy."
   }
 
   assert {
-    condition     = one([for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement : s.Condition.StringEquals["iam:PassedToService"] if s.Sid == "MonitoringRolePassRole"]) == "monitoring.rds.amazonaws.com"
+    condition     = one([for s in local.deploy_statements : s.Condition.StringEquals["iam:PassedToService"] if s.Sid == "MonitoringRolePassRole"]) == "monitoring.rds.amazonaws.com"
     error_message = "The monitoring role may only be passed to RDS monitoring."
+  }
+}
+
+run "policies_fit_iam_limits" {
+  command = plan
+
+  variables {
+    # Longest project_name infrastructure/ accepts: the policy text grows with it.
+    project_name = "abcdefghijklmnopqrstuvwxyz012345"
+  }
+
+  assert {
+    condition     = alltrue([for p in values(local.deploy_policies) : length(p) <= 6144])
+    error_message = "Every managed policy must stay within IAM's 6,144-character limit."
+  }
+
+  assert {
+    condition     = length(aws_iam_policy.deploy) <= 9
+    error_message = "A role takes at most 10 managed policies by default; keep one slot free."
+  }
+}
+
+run "every_statement_in_exactly_one_policy" {
+  command = plan
+
+  assert {
+    condition = alltrue([
+      for s in local.deploy_statements :
+      length([for g, sids in local.deploy_policy_groups : g if contains(sids, s.Sid)]) == 1
+    ])
+    error_message = "Each statement must belong to exactly one policy group."
+  }
+
+  assert {
+    condition     = length(flatten(values(local.deploy_policy_groups))) == length(local.deploy_statements)
+    error_message = "Policy groups must not name statements that don't exist."
+  }
+
+  assert {
+    condition     = length(aws_iam_role_policy_attachment.deploy) == length(local.deploy_policy_groups)
+    error_message = "Every managed policy must be attached to the deploy role."
   }
 }

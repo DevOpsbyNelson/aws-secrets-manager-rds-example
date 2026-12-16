@@ -13,6 +13,8 @@ export TF_BIN
 # infrastructure/.env. Real environment variables take precedence. Values are taken literally (no quotes).
 if [ -n "${ENV_FILE:-}" ] && [ ! -f "$ENV_FILE" ]; then
   echo "ERROR: ENV_FILE '$ENV_FILE' does not exist" >&2
+  # exit is reached when this file is executed instead of sourced.
+  # shellcheck disable=SC2317
   return 1 2>/dev/null || exit 1
 fi
 _env_file="${ENV_FILE:-$INFRA_DIR/.env}"

@@ -1,9 +1,12 @@
 name: OpenTofu Tests
 
+# Strict mode: every job below must succeed. deploy.yml and create_role.yml reuse this workflow
+# as their gate, so nothing is deployed unless all checks pass. The "All checks" job sums them
+# up and is the one to mark as required in branch protection.
 on:
   push:
   pull_request:
-  workflow_call: {} # reused by deploy.yml as the gate before deploying
+  workflow_call: {} # reused by deploy.yml and create_role.yml as the gate before deploying
 
 permissions: {}
 
@@ -56,10 +59,10 @@ jobs:
         with:
           persist-credentials: false
 
-      # shellcheck is preinstalled on ubuntu-latest.
+      # shellcheck is preinstalled on ubuntu-latest. --severity=style is its strictest level.
       - name: ShellCheck
         working-directory: infrastructure/scripts
-        run: shellcheck -x --severity=warning ./*.sh
+        run: shellcheck -x --severity=style ./*.sh
 
   security-scan:
     name: IaC Security Scan
@@ -71,14 +74,14 @@ jobs:
         with:
           persist-credentials: false
 
+      # Blocking: Terraform and the workflows themselves. Accepted exceptions live in .checkov.yaml
+      # (or inline #checkov:skip comments), each with its reason.
       - name: Run Checkov
         uses: bridgecrewio/checkov-action@6f26dc90000b74feb589a906cdfae540f5119895 # v12.3134.0
         with:
           directory: .
-          framework: terraform
-          # Report-only until the first findings are triaged; then add accepted ones to
-          # .checkov.yaml's skip-check list and set this to false to make it blocking.
-          soft_fail: true
+          config_file: .checkov.yaml
+          soft_fail: false
 
   tests:
     needs: validate
@@ -112,3 +115,24 @@ jobs:
       - name: Run tests
         working-directory: ${{ matrix.module }}
         run: tofu test
+
+  # Single result for branch protection and the deploy gate: fails if any check failed,
+  # was cancelled or was skipped.
+  all-checks:
+    name: All checks
+    if: always()
+    needs: [validate, scripts, security-scan, tests]
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Require every check to pass
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          FAILED="$(echo "$RESULTS" | jq -r '[to_entries[] | select(.value.result != "success") | .key] | join(", ")')"
+          if [ -n "$FAILED" ]; then
+            echo "::error::Strict mode: these checks did not pass: $FAILED. Nothing will be deployed."
+            exit 1
+          fi
+          echo "All checks passed."

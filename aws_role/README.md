@@ -16,6 +16,7 @@ This OpenTofu folder creates the IAM role that `.github/workflows/deploy.yml` an
   - the AWS-managed KMS keys, only through RDS and Secrets Manager;
   - the enhanced monitoring role `<project>-<stage>-postgres-monitoring`: it can only get AWS's `AmazonRDSEnhancedMonitoringRole` policy and only be passed to RDS monitoring;
   - IAM, only for: creating RDS's service-linked role (first use of RDS in an account), and the execution role the rotation stack creates for its function (`serverlessrepo-<project>-<stage>-postgres-rotation-*`, passable to Lambda only).
+- **Policies:** the permissions are split into three managed policies attached to the role, `<role_name>-state-rds`, `<role_name>-network-kms` and `<role_name>-secrets-rotation`, because IAM limits a role's inline policies to 10,240 bytes in total. A test keeps each one under IAM's 6,144-character limit.
 - **Session:** up to 2 hours, because creating or deleting a Multi-AZ instance can take a while.
 - **OIDC provider:** `create_oidc_provider = true` creates it, `false` reuses the account's existing one (only one is allowed per account).
 
