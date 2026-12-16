@@ -97,7 +97,7 @@ run "development" {
   }
 
   assert {
-    condition     = module.postgres.instance_identifier == "app-development-postgres"
+    condition     = module.postgres.instance_identifier == "marketplace-development-postgres"
     error_message = "Instance identifier must include project and stage."
   }
 
@@ -130,7 +130,7 @@ run "staging" {
   }
 
   assert {
-    condition     = module.postgres.instance_identifier == "app-staging-postgres"
+    condition     = module.postgres.instance_identifier == "marketplace-staging-postgres"
     error_message = "Instance identifier must include project and stage."
   }
 
@@ -148,7 +148,7 @@ run "production" {
   }
 
   assert {
-    condition     = module.postgres.instance_identifier == "app-production-postgres"
+    condition     = module.postgres.instance_identifier == "marketplace-production-postgres"
     error_message = "Instance identifier must include project and stage."
   }
 

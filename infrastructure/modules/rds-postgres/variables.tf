@@ -1,5 +1,5 @@
 variable "name" {
-  description = "Name prefix for every resource (e.g. \"app-development\")."
+  description = "Name prefix for every resource (e.g. \"marketplace-development\")."
   type        = string
 }
 

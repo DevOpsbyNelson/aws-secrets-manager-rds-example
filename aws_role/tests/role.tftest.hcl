@@ -87,7 +87,7 @@ run "deploy_policy_is_scoped" {
   assert {
     condition = alltrue([
       for r in one([for s in local.deploy_statements : s.Resource if s.Sid == "RdsManage"]) :
-      can(regex("^arn:aws:rds:\\*:123456789012:(db|subgrp|pg|snapshot):app-(development|staging|production)-postgres", r))
+      can(regex("^arn:aws:rds:\\*:123456789012:(db|subgrp|pg|snapshot):marketplace-(development|staging|production)-postgres", r))
     ])
     error_message = "RDS changes must be limited to this project's per-stage resources."
   }
@@ -126,7 +126,7 @@ run "deploy_policy_is_scoped" {
       for s in local.deploy_statements : [
         for a in flatten([s.Action]) : !startswith(a, "iam:") || (
           a == "iam:CreateServiceLinkedRole" ? s.Condition.StringEquals["iam:AWSServiceName"] == "rds.amazonaws.com" :
-          alltrue([for r in flatten([s.Resource]) : can(regex("^arn:aws:iam::123456789012:role/(serverlessrepo-app-(development|staging|production)-postgres-rotation-\\*|app-(development|staging|production)-postgres-monitoring)$", r))])
+          alltrue([for r in flatten([s.Resource]) : can(regex("^arn:aws:iam::123456789012:role/(serverlessrepo-marketplace-(development|staging|production)-postgres-rotation-\\*|marketplace-(development|staging|production)-postgres-monitoring)$", r))])
         )
       ]
     ]))
@@ -140,18 +140,18 @@ run "deploy_policy_is_scoped" {
 
   assert {
     condition = one([for s in local.deploy_statements : s.Resource if s.Sid == "AppUserSecret"]) == [
-      "arn:aws:secretsmanager:*:123456789012:secret:app-development-postgres-*",
-      "arn:aws:secretsmanager:*:123456789012:secret:app-staging-postgres-*",
-      "arn:aws:secretsmanager:*:123456789012:secret:app-production-postgres-*",
+      "arn:aws:secretsmanager:*:123456789012:secret:marketplace-development-postgres-*",
+      "arn:aws:secretsmanager:*:123456789012:secret:marketplace-staging-postgres-*",
+      "arn:aws:secretsmanager:*:123456789012:secret:marketplace-production-postgres-*",
     ]
     error_message = "App user secret access must be limited to this project's per-stage secrets."
   }
 
   assert {
     condition = one([for s in local.deploy_statements : s.Resource if s.Sid == "RotationFunction"]) == [
-      "arn:aws:lambda:*:123456789012:function:app-development-postgres-rotation",
-      "arn:aws:lambda:*:123456789012:function:app-staging-postgres-rotation",
-      "arn:aws:lambda:*:123456789012:function:app-production-postgres-rotation",
+      "arn:aws:lambda:*:123456789012:function:marketplace-development-postgres-rotation",
+      "arn:aws:lambda:*:123456789012:function:marketplace-staging-postgres-rotation",
+      "arn:aws:lambda:*:123456789012:function:marketplace-production-postgres-rotation",
     ]
     error_message = "Lambda access must be limited to the per-stage rotation functions."
   }
@@ -205,12 +205,12 @@ run "rejects_missing_state_buckets" {
 
 run "kms_and_monitoring_are_scoped" {
   assert {
-    condition     = one([for s in local.deploy_statements : s.Condition.StringEquals["aws:ResourceTag/Project"] if s.Sid == "KmsManageProjectKeys"]) == "app"
+    condition     = one([for s in local.deploy_statements : s.Condition.StringEquals["aws:ResourceTag/Project"] if s.Sid == "KmsManageProjectKeys"]) == "marketplace"
     error_message = "KMS key management is limited to keys tagged with this project."
   }
 
   assert {
-    condition     = one([for s in local.deploy_statements : s.Condition.StringEquals["aws:RequestTag/Project"] if s.Sid == "KmsCreateProjectKey"]) == "app"
+    condition     = one([for s in local.deploy_statements : s.Condition.StringEquals["aws:RequestTag/Project"] if s.Sid == "KmsCreateProjectKey"]) == "marketplace"
     error_message = "New KMS keys must be tagged with this project."
   }
 

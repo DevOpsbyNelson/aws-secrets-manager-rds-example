@@ -45,7 +45,7 @@ variable "github_environments" {
 variable "project_name" {
   description = "project_name used by the infrastructure/ stack; RDS resources are named <project_name>-<stage>-postgres*."
   type        = string
-  default     = "app"
+  default     = "marketplace"
 }
 
 variable "role_name" {

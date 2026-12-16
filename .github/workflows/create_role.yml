@@ -22,7 +22,7 @@ on:
       project_name:
         description: project_name of infrastructure/ (RDS resources are <project>-<stage>-postgres)
         type: string
-        default: app
+        default: marketplace
       state_bucket:
         description: State bucket (empty = <project_name>-tfstate-<account id>); created if missing
         type: string

@@ -1,7 +1,7 @@
 # Copy to terraform.tfvars and adjust as needed. These values apply to every workspace;
 # per-stage differences go in the `stages` map (keyed by workspace name).
 aws_region   = "us-east-1"
-project_name = "app"
+project_name = "marketplace"
 
 # Who may connect on port 5432.
 allowed_cidr_blocks = ["203.0.113.10/32"]

@@ -242,7 +242,7 @@ The deploy job:
 | Secret | Where | Content |
 |---|---|---|
 | `AWS_DEPLOY_ROLE_ARN` | repository | ARN of the deploy role |
-| `REMOTE_STORAGE_AWS_S3_BUCKET` | each environment | state bucket, e.g. `app-tfstate-<account_id>` |
+| `REMOTE_STORAGE_AWS_S3_BUCKET` | each environment | state bucket, e.g. `marketplace-tfstate-<account_id>` |
 | `REMOTE_STORAGE_AWS_REGION` | each environment | e.g. `us-east-1` |
 | `REMOTE_STORAGE_AWS_S3_KEY` | each environment | `rds-postgres/terraform.tfstate` |
 | `TFVARS_JSON` | each environment (optional) | variable overrides, e.g. `{"allowed_security_group_ids": ["sg-..."], "backup_window": "09:00-11:00"}` |

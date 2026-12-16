@@ -7,7 +7,7 @@ variable "aws_region" {
 variable "project_name" {
   description = "Name used for resource names. Lowercase letters, numbers and hyphens only."
   type        = string
-  default     = "app"
+  default     = "marketplace"
 
   validation {
     condition     = can(regex("^[a-z][a-z0-9-]{1,30}[a-z0-9]$", var.project_name))
