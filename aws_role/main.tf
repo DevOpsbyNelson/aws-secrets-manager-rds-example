@@ -449,6 +449,16 @@ locals {
       Condition = { StringEquals = { "iam:PassedToService" = ["rds.amazonaws.com", "monitoring.rds.amazonaws.com"] } }
     },
     {
+      # Destroy: Lambda leaves its VPC network interfaces behind for a while after its functions
+      # are deleted, and the provider removes them before deleting the subnets and security
+      # groups. ENIs have no tags to scope by; only detached (unused) ones can be deleted, and
+      # the role has no permission to detach one.
+      Sid      = "LambdaLeftoverEnis"
+      Effect   = "Allow"
+      Action   = ["ec2:DeleteNetworkInterface"]
+      Resource = "arn:aws:ec2:*:${local.account_id}:network-interface/*"
+    },
+    {
       # Private Secrets Manager endpoint for the function.
       Sid    = "SecretsManagerVpcEndpoint"
       Effect = "Allow"
@@ -630,7 +640,7 @@ locals {
     "network-kms" = [
       "KmsCreateProjectKey", "KmsTagProjectKey", "KmsManageProjectKeys", "KmsProjectAliases",
       "KmsListAliases", "KmsViaServices",
-      "Ec2Read", "SecurityGroups", "SecretsManagerVpcEndpoint",
+      "Ec2Read", "SecurityGroups", "LambdaLeftoverEnis", "SecretsManagerVpcEndpoint",
     ]
     "vpc-logs" = [
       "VpcCreate", "VpcManageProjectResources",

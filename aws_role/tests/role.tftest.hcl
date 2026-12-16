@@ -372,3 +372,20 @@ run "rotation_logs_are_read_only_and_scoped" {
     error_message = "The deploy role may only read the stages' rotation function logs."
   }
 }
+
+run "network_interfaces_can_only_be_deleted" {
+  command = plan
+
+  assert {
+    condition = alltrue([
+      for s in local.deploy_statements : s.Action == ["ec2:DeleteNetworkInterface"]
+      if anytrue([for r in flatten([s.Resource]) : strcontains(r, ":network-interface/")])
+    ])
+    error_message = "The only network interface action is deleting detached ones (Lambda leftovers on destroy)."
+  }
+
+  assert {
+    condition     = !contains(flatten([for s in local.deploy_statements : s.Action]), "ec2:DetachNetworkInterface")
+    error_message = "The role must not be able to detach a network interface in use."
+  }
+}
