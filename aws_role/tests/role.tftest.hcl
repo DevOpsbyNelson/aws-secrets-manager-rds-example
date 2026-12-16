@@ -126,7 +126,7 @@ run "deploy_policy_is_scoped" {
       for s in local.deploy_statements : [
         for a in flatten([s.Action]) : !startswith(a, "iam:") || (
           a == "iam:CreateServiceLinkedRole" ? s.Condition.StringEquals["iam:AWSServiceName"] == "rds.amazonaws.com" :
-          alltrue([for r in flatten([s.Resource]) : can(regex("^arn:aws:iam::123456789012:role/(serverlessrepo-marketplace-(development|staging|production)-postgres-rotation-\\*|marketplace-(development|staging|production)-postgres-(monitoring|flow-logs|db-bootstrap))$", r))])
+          alltrue([for r in flatten([s.Resource]) : can(regex("^arn:aws:iam::123456789012:role/(serverlessrepo-\\*|marketplace-(development|staging|production)-postgres-(monitoring|flow-logs|db-bootstrap))$", r))])
         )
       ]
     ]))
@@ -301,7 +301,7 @@ run "bootstrap_function_permissions_are_scoped" {
 
   assert {
     condition = alltrue([
-      for s in local.deploy_statements : alltrue([for r in s.Resource : can(regex(":function:marketplace-(development|staging|production)-postgres-db-bootstrap$", r))])
+      for s in local.deploy_statements : alltrue([for r in s.Resource : can(regex(":function:marketplace-(development|staging|production)-postgres-db-bootstrap(:[*])?$", r))])
       if s.Sid == "DbBootstrapFunction"
     ])
     error_message = "Lambda permissions for the bootstrap function are limited to the stages' db-bootstrap functions."
@@ -327,5 +327,35 @@ run "account_wide_rds_access_is_read_only" {
       if anytrue([for r in flatten([s.Resource]) : endswith(r, ":db:*")])
     ])
     error_message = "Only Describe actions may cover every instance of the account."
+  }
+}
+
+run "deploy_role_can_run_the_functions" {
+  command = plan
+
+  assert {
+    condition = contains(
+      flatten([for s in local.deploy_statements : s.Resource if s.Sid == "DbBootstrapFunction"]),
+      "arn:aws:lambda:*:123456789012:function:marketplace-production-postgres-db-bootstrap:*"
+    )
+    error_message = "Invoking the bootstrap function is authorized against its qualified ARN (:$LATEST)."
+  }
+
+  assert {
+    condition     = contains(flatten([for s in local.deploy_statements : s.Action if s.Sid == "RotationApplication"]), "serverlessrepo:CreateCloudFormationChangeSet")
+    error_message = "Deploying the rotation function from SAR needs CreateCloudFormationChangeSet."
+  }
+}
+
+run "rotation_function_role_only_through_cloudformation" {
+  command = plan
+
+  assert {
+    condition = alltrue([
+      for s in local.deploy_statements :
+      s.Condition["ForAnyValue:StringEquals"]["aws:CalledVia"] == "cloudformation.amazonaws.com"
+      if anytrue([for r in flatten([s.Resource]) : endswith(r, ":role/serverlessrepo-*")])
+    ])
+    error_message = "The rotation function's role (named by CloudFormation) may only be managed through CloudFormation."
   }
 }

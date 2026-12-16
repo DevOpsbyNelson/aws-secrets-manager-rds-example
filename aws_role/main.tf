@@ -27,14 +27,18 @@ locals {
   rotation_names        = [for p in local.name_prefixes : "${p}-rotation"]
   rotation_function_arn = [for n in local.rotation_names : "arn:aws:lambda:*:${local.account_id}:function:${n}"]
   rotation_stack_arns   = [for n in local.rotation_names : "arn:aws:cloudformation:*:${local.account_id}:stack/serverlessrepo-${n}/*"]
-  rotation_role_arns    = [for n in local.rotation_names : "arn:aws:iam::${local.account_id}:role/serverlessrepo-${n}-*"]
-  rotation_application  = "arn:aws:serverlessrepo:us-east-1:297356227824:applications/SecretsManagerRDSPostgreSQLRotationMultiUser"
+  # CloudFormation names the function's role <stack name>-<logical id>-<random>, truncated to 64
+  # characters, so only the "serverlessrepo-" prefix is predictable. The statements using it also
+  # require the call to come through CloudFormation (aws:CalledVia), i.e. from the rotation stacks.
+  rotation_role_arns   = ["arn:aws:iam::${local.account_id}:role/serverlessrepo-*"]
+  rotation_application = "arn:aws:serverlessrepo:us-east-1:297356227824:applications/SecretsManagerRDSPostgreSQLRotationMultiUser"
 
   monitoring_role_arns = [for p in local.name_prefixes : "arn:aws:iam::${local.account_id}:role/${p}-monitoring"]
   flow_logs_role_arns  = [for p in local.name_prefixes : "arn:aws:iam::${local.account_id}:role/${p}-flow-logs"]
 
-  bootstrap_names         = [for p in local.name_prefixes : "${p}-db-bootstrap"]
-  bootstrap_function_arns = [for n in local.bootstrap_names : "arn:aws:lambda:*:${local.account_id}:function:${n}"]
+  bootstrap_names = [for p in local.name_prefixes : "${p}-db-bootstrap"]
+  # Invoke is authorized against the qualified ARN (function:<name>:$LATEST), hence the :* entry.
+  bootstrap_function_arns = flatten([for n in local.bootstrap_names : ["arn:aws:lambda:*:${local.account_id}:function:${n}", "arn:aws:lambda:*:${local.account_id}:function:${n}:*"]])
   bootstrap_role_arns     = [for n in local.bootstrap_names : "arn:aws:iam::${local.account_id}:role/${n}"]
 }
 
@@ -313,7 +317,7 @@ locals {
     {
       Sid      = "RotationApplication"
       Effect   = "Allow"
-      Action   = ["serverlessrepo:GetApplication", "serverlessrepo:CreateCloudFormationTemplate", "serverlessrepo:GetCloudFormationTemplate"]
+      Action   = ["serverlessrepo:GetApplication", "serverlessrepo:CreateCloudFormationChangeSet", "serverlessrepo:CreateCloudFormationTemplate", "serverlessrepo:GetCloudFormationTemplate"]
       Resource = local.rotation_application
     },
     {
@@ -386,6 +390,9 @@ locals {
         "iam:DetachRolePolicy",
       ]
       Resource = local.rotation_role_arns
+      Condition = {
+        "ForAnyValue:StringEquals" = { "aws:CalledVia" = "cloudformation.amazonaws.com" }
+      }
     },
     {
       Sid      = "RotationFunctionPassRole"
@@ -393,7 +400,8 @@ locals {
       Action   = ["iam:PassRole"]
       Resource = local.rotation_role_arns
       Condition = {
-        StringEquals = { "iam:PassedToService" = "lambda.amazonaws.com" }
+        StringEquals               = { "iam:PassedToService" = "lambda.amazonaws.com" }
+        "ForAnyValue:StringEquals" = { "aws:CalledVia" = "cloudformation.amazonaws.com" }
       }
     },
     {
