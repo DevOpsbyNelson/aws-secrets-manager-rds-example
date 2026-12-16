@@ -14,6 +14,10 @@ on:
         description: Type the stage name again to confirm (this deletes the database)
         type: string
         required: true
+      unlock_id:
+        description: Optional. ID of a stale state lock to release first (from an "Error acquiring the state lock" message of a run that was cancelled)
+        type: string
+        default: ""
 
 permissions: {}
 
@@ -45,6 +49,7 @@ jobs:
     env:
       ENVIRONMENT: ${{ inputs.environment }}
       CONFIRM: ${{ inputs.confirm }}
+      UNLOCK_ID: ${{ inputs.unlock_id }}
     steps:
       - name: Check confirmation and secrets
         env:
@@ -82,6 +87,17 @@ jobs:
           REMOTE_STORAGE_AWS_REGION: ${{ secrets.REMOTE_STORAGE_AWS_REGION }}
           REMOTE_STORAGE_AWS_S3_KEY: ${{ secrets.REMOTE_STORAGE_AWS_S3_KEY }}
           TFVARS_JSON: ${{ secrets.TFVARS_JSON }}
+
+      # A cancelled run can leave the state locked. Only the exact lock ID given is released;
+      # check first that no other run of this stage is still going.
+      - name: Release stale state lock
+        if: inputs.unlock_id != ''
+        run: |
+          if ! [[ "$UNLOCK_ID" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]; then
+            echo "::error::unlock_id must be a lock ID (UUID), as printed under Lock Info."
+            exit 1
+          fi
+          bash infrastructure/scripts/terraform-run.sh force-unlock -force "$UNLOCK_ID"
 
       # Production has deletion protection, which AWS only lifts through ModifyDBInstance.
       # Hence a first apply limited to the instance that turns it off, then the full destroy.
