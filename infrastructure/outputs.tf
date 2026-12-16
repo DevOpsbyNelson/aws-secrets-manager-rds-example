@@ -67,3 +67,13 @@ output "security_group_id" {
   description = "Security group attached to the instance."
   value       = module.postgres.security_group_id
 }
+
+output "vpc_id" {
+  description = "VPC of the database: the one created for the stage, or var.vpc_id."
+  value       = local.vpc_id
+}
+
+output "subnet_ids" {
+  description = "Subnets of the DB subnet group."
+  value       = local.subnet_ids
+}

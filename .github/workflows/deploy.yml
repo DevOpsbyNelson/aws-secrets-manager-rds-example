@@ -6,6 +6,8 @@ on:
     branches: [main, staging, dev]
     paths:
       - "infrastructure/**"
+      - "aws_role/**"
+      - ".github/workflows/create_role.yml"
       - ".github/workflows/deploy.yml"
       - ".github/workflows/tests.yml"
   workflow_dispatch:
@@ -51,10 +53,26 @@ jobs:
       contents: read
     uses: ./.github/workflows/tests.yml
 
-  deploy:
+  # Brings the deploy role's permissions up to date (aws_role/) before every deploy, with the
+  # bootstrap role. A no-op when nothing changed.
+  role:
     needs: [stage, test]
-    # Strict mode: only when every check in tests.yml passed (its "All checks" job included).
     if: needs.test.result == 'success' && needs.stage.outputs.environment != ''
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/create_role.yml
+    with:
+      action: apply
+      skip_tests: true # this workflow's own test job already passed
+      aws_region: ${{ vars.AWS_REGION || 'us-east-1' }}
+    secrets: inherit
+
+  deploy:
+    needs: [stage, test, role]
+    # Strict mode: only when every check in tests.yml passed (its "All checks" job included)
+    # and the deploy role is up to date.
+    if: needs.test.result == 'success' && needs.role.result == 'success' && needs.stage.outputs.environment != ''
     permissions:
       contents: read
       id-token: write # allows the AWS OIDC step below to request a short-lived token

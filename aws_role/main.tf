@@ -31,6 +31,7 @@ locals {
   rotation_application  = "arn:aws:serverlessrepo:us-east-1:297356227824:applications/SecretsManagerRDSPostgreSQLRotationMultiUser"
 
   monitoring_role_arns = [for p in local.name_prefixes : "arn:aws:iam::${local.account_id}:role/${p}-monitoring"]
+  flow_logs_role_arns  = [for p in local.name_prefixes : "arn:aws:iam::${local.account_id}:role/${p}-flow-logs"]
 }
 
 # One GitHub OIDC provider per AWS account. With create_oidc_provider = false the existing one is used.
@@ -208,10 +209,11 @@ locals {
       Condition = { StringEquals = { "aws:ResourceTag/Project" = var.project_name } }
     },
     {
-      Sid      = "KmsProjectAliases"
-      Effect   = "Allow"
-      Action   = ["kms:CreateAlias", "kms:DeleteAlias", "kms:UpdateAlias"]
-      Resource = [for p in local.name_prefixes : "arn:aws:kms:*:${local.account_id}:alias/${p}"]
+      Sid    = "KmsProjectAliases"
+      Effect = "Allow"
+      Action = ["kms:CreateAlias", "kms:DeleteAlias", "kms:UpdateAlias"]
+      # alias/<prefix> (database key) and alias/<prefix>-flow-logs (network key)
+      Resource = flatten([for p in local.name_prefixes : ["arn:aws:kms:*:${local.account_id}:alias/${p}", "arn:aws:kms:*:${local.account_id}:alias/${p}-*"]])
     },
     {
       Sid      = "KmsListAliases"
@@ -247,6 +249,9 @@ locals {
         "ec2:DescribeVpcEndpoints",
         "ec2:DescribeVpcEndpointServices",
         "ec2:DescribePrefixLists",
+        "ec2:DescribeRouteTables", # a VPC reads its main route table, network ACL and flow logs
+        "ec2:DescribeNetworkAcls",
+        "ec2:DescribeFlowLogs",
       ]
       Resource = "*"
     },
@@ -429,6 +434,92 @@ locals {
       ]
     },
     {
+      # Per-stage VPC (infrastructure/modules/network): created tagged Project=<project_name>.
+      # Create actions are also authorized against the parent VPC and the role passed to flow logs.
+      Sid    = "VpcCreate"
+      Effect = "Allow"
+      Action = ["ec2:CreateVpc", "ec2:CreateSubnet", "ec2:CreateFlowLogs", "ec2:CreateTags"]
+      Resource = [
+        "arn:aws:ec2:*:${local.account_id}:vpc/*",
+        "arn:aws:ec2:*:${local.account_id}:subnet/*",
+        "arn:aws:ec2:*:${local.account_id}:vpc-flow-log/*",
+      ]
+    },
+    {
+      # Change or delete only network resources carrying this project's tag.
+      Sid    = "VpcManageProjectResources"
+      Effect = "Allow"
+      Action = [
+        "ec2:ModifyVpcAttribute",
+        "ec2:DeleteVpc",
+        "ec2:ModifySubnetAttribute",
+        "ec2:DeleteSubnet",
+        "ec2:DeleteFlowLogs",
+        "ec2:DeleteTags",
+      ]
+      Resource = [
+        "arn:aws:ec2:*:${local.account_id}:vpc/*",
+        "arn:aws:ec2:*:${local.account_id}:subnet/*",
+        "arn:aws:ec2:*:${local.account_id}:vpc-flow-log/*",
+      ]
+      Condition = { StringEquals = { "aws:ResourceTag/Project" = var.project_name } }
+    },
+    {
+      # The VPC's flow logs group (/aws/vpc-flow-logs/<prefix>), encrypted with the project's KMS key.
+      Sid    = "FlowLogsLogGroup"
+      Effect = "Allow"
+      Action = [
+        "logs:CreateLogGroup",
+        "logs:DeleteLogGroup",
+        "logs:PutRetentionPolicy",
+        "logs:DeleteRetentionPolicy",
+        "logs:AssociateKmsKey",
+        "logs:DisassociateKmsKey",
+        "logs:TagResource",
+        "logs:UntagResource",
+        "logs:ListTagsForResource",
+        "logs:TagLogGroup",
+        "logs:UntagLogGroup",
+        "logs:ListTagsLogGroup",
+      ]
+      Resource = flatten([for p in local.name_prefixes : [
+        "arn:aws:logs:*:${local.account_id}:log-group:/aws/vpc-flow-logs/${p}",
+        "arn:aws:logs:*:${local.account_id}:log-group:/aws/vpc-flow-logs/${p}:*",
+      ]])
+    },
+    {
+      Sid      = "LogsDescribe"
+      Effect   = "Allow"
+      Action   = ["logs:DescribeLogGroups"]
+      Resource = "*" # no resource-level permissions
+    },
+    {
+      # Role VPC Flow Logs uses to write to the log group (<prefix>-flow-logs).
+      Sid    = "FlowLogsRole"
+      Effect = "Allow"
+      Action = [
+        "iam:CreateRole",
+        "iam:DeleteRole",
+        "iam:GetRole",
+        "iam:TagRole",
+        "iam:UntagRole",
+        "iam:PutRolePolicy",
+        "iam:GetRolePolicy",
+        "iam:DeleteRolePolicy",
+        "iam:ListRolePolicies",
+        "iam:ListAttachedRolePolicies",
+        "iam:ListInstanceProfilesForRole",
+      ]
+      Resource = local.flow_logs_role_arns
+    },
+    {
+      Sid       = "FlowLogsPassRole"
+      Effect    = "Allow"
+      Action    = ["iam:PassRole"]
+      Resource  = local.flow_logs_role_arns
+      Condition = { StringEquals = { "iam:PassedToService" = "vpc-flow-logs.amazonaws.com" } }
+    },
+    {
       # Needed once per account, the first time RDS is used. Limited to RDS's own service-linked role.
       Sid      = "RdsServiceLinkedRole"
       Effect   = "Allow"
@@ -451,6 +542,10 @@ locals {
       "KmsCreateProjectKey", "KmsTagProjectKey", "KmsManageProjectKeys", "KmsProjectAliases",
       "KmsListAliases", "KmsViaServices",
       "Ec2Read", "SecurityGroups", "SecretsManagerVpcEndpoint",
+    ]
+    "vpc-logs" = [
+      "VpcCreate", "VpcManageProjectResources",
+      "FlowLogsLogGroup", "LogsDescribe", "FlowLogsRole", "FlowLogsPassRole",
     ]
     "secrets-rotation" = [
       "MasterUserSecret", "AppUserSecret",

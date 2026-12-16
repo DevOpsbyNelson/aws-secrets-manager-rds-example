@@ -29,6 +29,18 @@ mock_provider "aws" {
     }
   }
 
+  mock_data "aws_availability_zones" {
+    defaults = {
+      names = ["us-east-1a", "us-east-1b", "us-east-1c"]
+    }
+  }
+
+  mock_resource "aws_cloudwatch_log_group" {
+    defaults = {
+      arn = "arn:aws:logs:us-east-1:123456789012:log-group:/aws/vpc-flow-logs/mock"
+    }
+  }
+
   mock_data "aws_vpc" {
     defaults = {
       id = "vpc-0123456789abcdef0"
@@ -215,4 +227,62 @@ run "project_name_is_validated" {
   }
 
   expect_failures = [var.project_name]
+}
+
+run "creates_a_private_vpc_by_default" {
+  command = plan
+
+  variables {
+    stage = "production"
+  }
+
+  assert {
+    condition     = length(module.network) == 1
+    error_message = "Without vpc_id each stage gets its own VPC."
+  }
+
+  assert {
+    condition     = length(module.network[0].subnet_ids) == 2 && length(module.network[0].availability_zones) == 2
+    error_message = "The created VPC has one private subnet in each of 2 zones."
+  }
+
+  assert {
+    condition     = module.network[0].vpc_cidr_block == "10.40.0.0/16"
+    error_message = "The created VPC uses vpc_cidr_block."
+  }
+
+  assert {
+    condition     = length(data.aws_subnets.existing) == 0
+    error_message = "No existing VPC is looked up when one is created."
+  }
+}
+
+run "uses_an_existing_vpc" {
+  command = plan
+
+  variables {
+    stage  = "staging"
+    vpc_id = "vpc-0aaaaaaaaaaaaaaaa"
+  }
+
+  assert {
+    condition     = length(module.network) == 0
+    error_message = "With vpc_id no VPC is created."
+  }
+
+  assert {
+    condition     = local.vpc_id == "vpc-0aaaaaaaaaaaaaaaa" && length(local.subnet_ids) == 3
+    error_message = "With vpc_id the database uses that VPC and its subnets."
+  }
+}
+
+run "subnet_ids_need_vpc_id" {
+  command = plan
+
+  variables {
+    stage      = "development"
+    subnet_ids = ["subnet-aaaa", "subnet-bbbb"]
+  }
+
+  expect_failures = [var.subnet_ids]
 }

@@ -20,6 +20,12 @@ variable "subnet_ids" {
   }
 }
 
+variable "endpoint_subnet_ids" {
+  description = "Subnets for the Secrets Manager endpoint, at most one per availability zone. null = the first subnet of each zone in subnet_ids."
+  type        = list(string)
+  default     = null
+}
+
 variable "allowed_cidr_blocks" {
   description = "CIDR blocks allowed to connect on the database port."
   type        = list(string)

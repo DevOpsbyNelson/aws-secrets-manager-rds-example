@@ -95,9 +95,9 @@ run "deploy_policy_is_scoped" {
   assert {
     condition = alltrue([
       for s in local.deploy_statements :
-      contains(["RdsCatalogRead", "Ec2Read", "KmsCreateProjectKey", "KmsListAliases"], s.Sid) if s.Resource == "*"
+      contains(["RdsCatalogRead", "Ec2Read", "KmsCreateProjectKey", "KmsListAliases", "LogsDescribe"], s.Sid) if s.Resource == "*"
     ])
-    error_message = "Only actions without resource-level permissions (RDS catalog, EC2 Describe, KMS CreateKey/ListAliases) may use Resource \"*\"."
+    error_message = "Only actions without resource-level permissions (RDS catalog, EC2 Describe, KMS CreateKey/ListAliases, Logs DescribeLogGroups) may use Resource \"*\"."
   }
 
   assert {
@@ -126,11 +126,11 @@ run "deploy_policy_is_scoped" {
       for s in local.deploy_statements : [
         for a in flatten([s.Action]) : !startswith(a, "iam:") || (
           a == "iam:CreateServiceLinkedRole" ? s.Condition.StringEquals["iam:AWSServiceName"] == "rds.amazonaws.com" :
-          alltrue([for r in flatten([s.Resource]) : can(regex("^arn:aws:iam::123456789012:role/(serverlessrepo-marketplace-(development|staging|production)-postgres-rotation-\\*|marketplace-(development|staging|production)-postgres-monitoring)$", r))])
+          alltrue([for r in flatten([s.Resource]) : can(regex("^arn:aws:iam::123456789012:role/(serverlessrepo-marketplace-(development|staging|production)-postgres-rotation-\\*|marketplace-(development|staging|production)-postgres-(monitoring|flow-logs))$", r))])
         )
       ]
     ]))
-    error_message = "IAM actions are limited to RDS's service-linked role, the rotation function's role and the monitoring roles."
+    error_message = "IAM actions are limited to RDS's service-linked role, the rotation function's role, the monitoring roles and the flow logs roles."
   }
 
   assert {
@@ -263,5 +263,35 @@ run "every_statement_in_exactly_one_policy" {
   assert {
     condition     = length(aws_iam_role_policy_attachment.deploy) == length(local.deploy_policy_groups)
     error_message = "Every managed policy must be attached to the deploy role."
+  }
+}
+
+run "network_permissions_are_scoped" {
+  command = plan
+
+  assert {
+    condition     = one([for s in local.deploy_statements : s.Condition.StringEquals["aws:ResourceTag/Project"] if s.Sid == "VpcManageProjectResources"]) == "marketplace"
+    error_message = "Only VPCs, subnets and flow logs tagged with this project may be changed or deleted."
+  }
+
+  assert {
+    condition = alltrue([
+      for s in local.deploy_statements : alltrue([for r in s.Resource : can(regex(":log-group:/aws/vpc-flow-logs/marketplace-(development|staging|production)-postgres(:[*])?$", r))])
+      if s.Sid == "FlowLogsLogGroup"
+    ])
+    error_message = "Log group permissions are limited to the stages' flow logs groups."
+  }
+
+  assert {
+    condition = alltrue([
+      for s in local.deploy_statements : alltrue([for r in s.Resource : can(regex(":role/marketplace-(development|staging|production)-postgres-flow-logs$", r))])
+      if contains(["FlowLogsRole", "FlowLogsPassRole"], s.Sid)
+    ])
+    error_message = "IAM permissions for flow logs are limited to the stages' flow logs roles."
+  }
+
+  assert {
+    condition     = one([for s in local.deploy_statements : s.Condition.StringEquals["iam:PassedToService"] if s.Sid == "FlowLogsPassRole"]) == "vpc-flow-logs.amazonaws.com"
+    error_message = "The flow logs role may only be passed to VPC Flow Logs."
   }
 }

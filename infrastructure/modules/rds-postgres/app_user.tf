@@ -115,15 +115,19 @@ resource "aws_serverlessapplicationrepository_cloudformation_stack" "rotation" {
 # The function runs in the VPC without a public IP. This interface endpoint lets it reach
 # Secrets Manager without a NAT gateway. Turn it off if the VPC already has one.
 
+# Looked up only when the caller doesn't say which subnets to use (subnets created in the same
+# apply have no IDs at plan time, so they can't be looked up).
 data "aws_subnet" "selected" {
-  for_each = local.app_user_enabled && var.create_secretsmanager_vpc_endpoint ? toset(var.subnet_ids) : toset([])
+  for_each = local.app_user_enabled && var.create_secretsmanager_vpc_endpoint && var.endpoint_subnet_ids == null ? toset(var.subnet_ids) : toset([])
 
   id = each.value
 }
 
 locals {
   # Interface endpoints accept one subnet per availability zone.
-  endpoint_subnet_ids = [for az, ids in { for s in data.aws_subnet.selected : s.availability_zone => s.id... } : ids[0]]
+  endpoint_subnet_ids = var.endpoint_subnet_ids != null ? var.endpoint_subnet_ids : [
+    for az, ids in { for s in data.aws_subnet.selected : s.availability_zone => s.id... } : ids[0]
+  ]
 }
 
 resource "aws_security_group" "secretsmanager_endpoint" {

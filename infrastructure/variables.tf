@@ -16,15 +16,38 @@ variable "project_name" {
 }
 
 variable "vpc_id" {
-  description = "VPC to deploy into. Leave null to use the account's default VPC."
+  description = "Existing VPC to deploy into. Leave null to create a private VPC for the stage (modules/network)."
   type        = string
   default     = null
 }
 
 variable "subnet_ids" {
-  description = "Subnets for the DB subnet group (at least 2 AZs). Leave empty to use every subnet of the VPC."
+  description = "With vpc_id: subnets for the DB subnet group (at least 2 AZs). Leave empty to use every subnet of that VPC."
   type        = list(string)
   default     = []
+
+  validation {
+    condition     = length(var.subnet_ids) == 0 || var.vpc_id != null
+    error_message = "subnet_ids only applies together with vpc_id."
+  }
+}
+
+variable "vpc_cidr_block" {
+  description = "CIDR of the VPC created when vpc_id is null."
+  type        = string
+  default     = "10.40.0.0/16"
+}
+
+variable "vpc_az_count" {
+  description = "Availability zones (one private subnet each) of the VPC created when vpc_id is null."
+  type        = number
+  default     = 2
+}
+
+variable "flow_logs_retention_days" {
+  description = "Days to keep the created VPC's flow logs."
+  type        = number
+  default     = 365
 }
 
 variable "allowed_cidr_blocks" {

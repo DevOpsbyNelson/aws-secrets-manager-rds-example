@@ -24,6 +24,7 @@ jobs:
       matrix:
         module:
           - infrastructure/modules/rds-postgres
+          - infrastructure/modules/network
           - infrastructure
           - aws_role
 
@@ -105,6 +106,7 @@ jobs:
       matrix:
         module:
           - infrastructure/modules/rds-postgres
+          - infrastructure/modules/network
           - infrastructure
           - aws_role
 

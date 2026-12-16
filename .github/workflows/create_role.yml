@@ -1,9 +1,42 @@
 name: Create Deploy Role
 
-# Manually creates (or updates/destroys) the IAM role that deploy.yml assumes through OIDC.
+# Creates (or updates/destroys) the IAM role that deploy.yml assumes through OIDC.
 # Runs with the bootstrap role from the AWS_BOOTSTRAP_ROLE_ARN secret of the "aws-bootstrap"
 # environment. Nothing account-specific is hardcoded: the account comes from that role.
+#
+# deploy.yml calls it with action=apply before every deploy, so permission changes in aws_role/
+# reach AWS automatically; it can also be run by hand.
 on:
+  workflow_call:
+    inputs:
+      action:
+        type: string
+        default: apply
+      github_repository:
+        type: string
+        default: ""
+      role_name:
+        type: string
+        default: github-actions-rds-postgres-deploy
+      project_name:
+        type: string
+        default: marketplace
+      state_bucket:
+        type: string
+        default: ""
+      immutable_subject:
+        type: boolean
+        default: true
+      create_oidc_provider:
+        type: boolean
+        default: false
+      aws_region:
+        type: string
+        default: us-east-1
+      skip_tests:
+        description: The caller already gated on tests.yml
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       action:
@@ -43,8 +76,10 @@ on:
 permissions: {}
 
 jobs:
-  # Strict mode: plan, apply and destroy only run when every check in tests.yml passed.
+  # Strict mode: plan, apply and destroy only run when every check in tests.yml passed
+  # (here, or in the calling workflow when it passes skip_tests).
   test:
+    if: ${{ !inputs.skip_tests }}
     permissions:
       contents: read
     uses: ./.github/workflows/tests.yml
@@ -52,7 +87,7 @@ jobs:
   role:
     name: ${{ inputs.action }} deploy role
     needs: test
-    if: needs.test.result == 'success'
+    if: ${{ !cancelled() && (needs.test.result == 'success' || (inputs.skip_tests && needs.test.result == 'skipped')) }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
