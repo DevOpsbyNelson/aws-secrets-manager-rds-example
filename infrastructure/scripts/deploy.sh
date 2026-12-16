@@ -30,4 +30,10 @@ if [ -n "${TFVARS_FILE:-}" ]; then
   TF_ARGS+=("-var-file=$TFVARS_FILE")
 fi
 
+# A healthy database left tainted by an earlier failed apply must not be replaced.
+if [ "$ACTION" != "destroy" ]; then
+  bash "$SCRIPT_DIR/terraform-init.sh"
+  bash "$SCRIPT_DIR/recover-tainted-db.sh"
+fi
+
 exec bash "$SCRIPT_DIR/terraform-run.sh" "${TF_ARGS[@]}"

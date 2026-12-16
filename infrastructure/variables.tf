@@ -92,10 +92,11 @@ variable "app_username" {
   default     = "app_user"
 }
 
+
 variable "app_user_rotation_enabled" {
-  description = "Turn on the app user's password rotation. Set true only after scripts/create-app-user.sh created the user in this stage."
+  description = "Rotate the app user's password (app_user_rotation_days). The user is created during the same apply by the db_bootstrap function."
   type        = bool
-  default     = false
+  default     = true
 }
 
 variable "app_user_rotation_days" {

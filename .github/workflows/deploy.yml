@@ -164,7 +164,7 @@ jobs:
               if [ -n "$APP_DAYS" ]; then
                 echo "| App user rotation | every $APP_DAYS days |"
               else
-                echo "| App user rotation | **off**: run \`scripts/create-app-user.sh\`, then set \`app_user_rotation_enabled\` in \`TFVARS_JSON\` |"
+                echo "| App user rotation | **off** (\`app_user_rotation_enabled\` is false in \`TFVARS_JSON\`) |"
               fi
             fi
           } >> "$GITHUB_STEP_SUMMARY"

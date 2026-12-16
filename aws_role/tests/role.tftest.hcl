@@ -126,7 +126,7 @@ run "deploy_policy_is_scoped" {
       for s in local.deploy_statements : [
         for a in flatten([s.Action]) : !startswith(a, "iam:") || (
           a == "iam:CreateServiceLinkedRole" ? s.Condition.StringEquals["iam:AWSServiceName"] == "rds.amazonaws.com" :
-          alltrue([for r in flatten([s.Resource]) : can(regex("^arn:aws:iam::123456789012:role/(serverlessrepo-marketplace-(development|staging|production)-postgres-rotation-\\*|marketplace-(development|staging|production)-postgres-(monitoring|flow-logs))$", r))])
+          alltrue([for r in flatten([s.Resource]) : can(regex("^arn:aws:iam::123456789012:role/(serverlessrepo-marketplace-(development|staging|production)-postgres-rotation-\\*|marketplace-(development|staging|production)-postgres-(monitoring|flow-logs|db-bootstrap))$", r))])
         )
       ]
     ]))
@@ -276,10 +276,10 @@ run "network_permissions_are_scoped" {
 
   assert {
     condition = alltrue([
-      for s in local.deploy_statements : alltrue([for r in s.Resource : can(regex(":log-group:/aws/vpc-flow-logs/marketplace-(development|staging|production)-postgres(:[*])?$", r))])
-      if s.Sid == "FlowLogsLogGroup"
+      for s in local.deploy_statements : alltrue([for r in s.Resource : can(regex(":log-group:/aws/(vpc-flow-logs/marketplace-(development|staging|production)-postgres|lambda/marketplace-(development|staging|production)-postgres-db-bootstrap)(:[*])?$", r))])
+      if s.Sid == "ProjectLogGroups"
     ])
-    error_message = "Log group permissions are limited to the stages' flow logs groups."
+    error_message = "Log group permissions are limited to the stages' flow logs and db-bootstrap log groups."
   }
 
   assert {
@@ -293,5 +293,39 @@ run "network_permissions_are_scoped" {
   assert {
     condition     = one([for s in local.deploy_statements : s.Condition.StringEquals["iam:PassedToService"] if s.Sid == "FlowLogsPassRole"]) == "vpc-flow-logs.amazonaws.com"
     error_message = "The flow logs role may only be passed to VPC Flow Logs."
+  }
+}
+
+run "bootstrap_function_permissions_are_scoped" {
+  command = plan
+
+  assert {
+    condition = alltrue([
+      for s in local.deploy_statements : alltrue([for r in s.Resource : can(regex(":function:marketplace-(development|staging|production)-postgres-db-bootstrap$", r))])
+      if s.Sid == "DbBootstrapFunction"
+    ])
+    error_message = "Lambda permissions for the bootstrap function are limited to the stages' db-bootstrap functions."
+  }
+
+  assert {
+    condition     = one([for s in local.deploy_statements : s.Condition.ArnEquals["iam:PolicyARN"] if s.Sid == "DbBootstrapRolePolicy"]) == "arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
+    error_message = "The bootstrap function's role may only get AWS's Lambda VPC access policy."
+  }
+
+  assert {
+    condition     = one([for s in local.deploy_statements : s.Condition.StringEquals["iam:PassedToService"] if s.Sid == "DbBootstrapPassRole"]) == "lambda.amazonaws.com"
+    error_message = "The bootstrap function's role may only be passed to Lambda."
+  }
+}
+
+run "account_wide_rds_access_is_read_only" {
+  command = plan
+
+  assert {
+    condition = alltrue([
+      for s in local.deploy_statements : alltrue([for a in s.Action : startswith(a, "rds:Describe")])
+      if anytrue([for r in flatten([s.Resource]) : endswith(r, ":db:*")])
+    ])
+    error_message = "Only Describe actions may cover every instance of the account."
   }
 }

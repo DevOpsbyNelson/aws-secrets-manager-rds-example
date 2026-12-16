@@ -7,7 +7,7 @@
 # until the next rotation, so apps never see a failed login during rotation.
 #
 # The user must exist before rotation is turned on (the function copies its grants to the clone):
-# run scripts/create-app-user.sh once per stage, then set app_user_rotation_enabled = true.
+# db_bootstrap.tf creates it during the same apply.
 
 locals {
   app_user_enabled     = var.app_username != null
@@ -183,5 +183,6 @@ resource "aws_secretsmanager_secret_rotation" "app_user" {
     aws_secretsmanager_secret_version.app_user,
     aws_vpc_security_group_ingress_rule.db_from_rotation_lambda,
     aws_vpc_endpoint.secretsmanager,
+    aws_lambda_invocation.db_bootstrap, # the user must exist before rotation is turned on
   ]
 }

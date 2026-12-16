@@ -10,17 +10,30 @@ resource "aws_kms_key" "this" {
   enable_key_rotation     = true
   deletion_window_in_days = var.kms_deletion_window_days
 
-  # Same as KMS's default key policy, written out: the account's IAM policies decide who may use
-  # the key (the deploy role, RDS and Secrets Manager through it, the rotation function's role).
+  # KMS's default key policy, written out: the account's IAM policies decide who may use the key
+  # (the deploy role, RDS and Secrets Manager through it, the rotation and bootstrap functions'
+  # roles). CloudWatch Logs may also use it, only for the bootstrap function's log group.
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [{
-      Sid       = "EnableIamPolicies"
-      Effect    = "Allow"
-      Principal = { AWS = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:root" }
-      Action    = "kms:*"
-      Resource  = "*"
-    }]
+    Statement = [
+      {
+        Sid       = "EnableIamPolicies"
+        Effect    = "Allow"
+        Principal = { AWS = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:root" }
+        Action    = "kms:*"
+        Resource  = "*"
+      },
+      {
+        Sid       = "CloudWatchLogs"
+        Effect    = "Allow"
+        Principal = { Service = "logs.${data.aws_region.current.region}.amazonaws.com" }
+        Action    = ["kms:Encrypt*", "kms:Decrypt*", "kms:ReEncrypt*", "kms:GenerateDataKey*", "kms:Describe*"]
+        Resource  = "*"
+        Condition = {
+          ArnEquals = { "kms:EncryptionContext:aws:logs:arn" = local.bootstrap_log_arn }
+        }
+      },
+    ]
   })
 }
 

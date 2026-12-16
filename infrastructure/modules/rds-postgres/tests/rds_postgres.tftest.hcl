@@ -270,8 +270,8 @@ run "app_user_secret_and_rotation_function" {
   }
 
   assert {
-    condition     = length(aws_secretsmanager_secret_rotation.app_user) == 0
-    error_message = "Rotation stays off until the user exists in the database."
+    condition     = length(aws_secretsmanager_secret_rotation.app_user) == 1 && length(aws_lambda_invocation.db_bootstrap) == 1
+    error_message = "By default the user is created during apply and its rotation turned on."
   }
 }
 
@@ -301,6 +301,66 @@ run "app_user_rotates_every_7_days" {
   assert {
     condition     = aws_secretsmanager_secret_rotation.master[0].rotation_rules[0].automatically_after_days == 7
     error_message = "The master password keeps rotating every 7 days too."
+  }
+}
+
+run "db_bootstrap_function" {
+  command = plan
+
+  variables {
+    app_username = "app_user"
+  }
+
+  assert {
+    condition     = aws_lambda_function.db_bootstrap[0].function_name == "app-test-postgres-db-bootstrap" && aws_lambda_function.db_bootstrap[0].runtime == "python3.13"
+    error_message = "The bootstrap function is named after the database."
+  }
+
+  assert {
+    condition     = toset(aws_lambda_function.db_bootstrap[0].vpc_config[0].subnet_ids) == toset(["subnet-aaaa", "subnet-bbbb"])
+    error_message = "The bootstrap function runs in the database subnets."
+  }
+
+  assert {
+    condition     = jsondecode(aws_lambda_invocation.db_bootstrap[0].input).master_secret_arn == "arn:aws:secretsmanager:us-east-1:123456789012:secret:rds!db-1234-abcdef"
+    error_message = "The function reads the RDS-managed master secret."
+  }
+
+  assert {
+    condition     = !strcontains(aws_lambda_invocation.db_bootstrap[0].input, "password")
+    error_message = "No password passes through OpenTofu: the function reads the secrets itself."
+  }
+
+  assert {
+    condition     = aws_cloudwatch_log_group.db_bootstrap[0].name == "/aws/lambda/app-test-postgres-db-bootstrap" && aws_cloudwatch_log_group.db_bootstrap[0].retention_in_days == 365
+    error_message = "The function logs to its own log group, kept a year."
+  }
+
+  assert {
+    condition = (
+      jsondecode(aws_kms_key.this.policy).Statement[1].Condition.ArnEquals["kms:EncryptionContext:aws:logs:arn"] ==
+      "arn:aws:logs:us-east-1:123456789012:log-group:/aws/lambda/app-test-postgres-db-bootstrap"
+    )
+    error_message = "CloudWatch Logs may use the database key only for the bootstrap log group."
+  }
+
+  assert {
+    condition     = length(jsondecode(aws_iam_role_policy.db_bootstrap[0].policy).Statement[0].Resource) == 2
+    error_message = "The function may read only the master and app user secrets."
+  }
+}
+
+run "rotation_can_be_turned_off" {
+  command = plan
+
+  variables {
+    app_username              = "app_user"
+    app_user_rotation_enabled = false
+  }
+
+  assert {
+    condition     = length(aws_lambda_invocation.db_bootstrap) == 1 && length(aws_secretsmanager_secret_rotation.app_user) == 0
+    error_message = "With rotation off the user is still created; only the rotation schedule is left out."
   }
 }
 

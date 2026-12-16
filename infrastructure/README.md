@@ -32,9 +32,10 @@ infrastructure/
 │   ├── bootstrap-state-bucket.sh  # creates the S3 bucket for state
 │   ├── terraform-init.sh          # tofu init with the S3 backend + selects workspace
 │   ├── terraform-run.sh           # init, then any tofu command for ENVIRONMENT
-│   ├── create-app-user.sh         # one-time: creates the app user from its secret
 │   ├── deploy.sh                  # non-interactive plan/apply/destroy (used by CI)
+│   ├── recover-tainted-db.sh      # keeps a healthy DB tainted by a failed apply from being replaced
 │   └── ci-write-env.sh            # CI: turns environment secrets into the files the scripts read
+├── modules/network/          # private VPC per stage: isolated subnets, flow logs (when vpc_id is null)
 └── modules/rds-postgres/     # reusable module
     ├── network.tf            # subnet group, security group + rules
     ├── rds.tf                # parameter group, DB instance (backups, maintenance)
@@ -42,6 +43,8 @@ infrastructure/
     ├── monitoring.tf         # enhanced monitoring role
     ├── secrets.tf            # 7-day rotation of the master password secret
     ├── app_user.tf           # app user secret, rotation Lambda (SAR), VPC endpoint, 7-day rotation
+    ├── db_bootstrap.tf       # Lambda in the VPC that creates the app user during apply
+    ├── functions/db_bootstrap/  # its Python source (stdlib only), RDS CA bundle, unit tests
     └── tests/                # module unit tests (mocked AWS)
 ```
 
@@ -49,7 +52,6 @@ infrastructure/
 
 - OpenTofu >= 1.11 (S3-native state locking, ephemeral values). Set `TF_BIN=terraform` to use Terraform (>= 1.11) instead.
 - AWS CLI v2 and credentials allowed to manage RDS, EC2 security groups/VPC endpoints, Secrets Manager, Lambda and CloudFormation.
-- For `create-app-user.sh` only: `jq`, `psql` and network access to the database.
 - Bash. On Windows, run the scripts from WSL.
 
 ## Configuration
@@ -132,7 +134,7 @@ Two secrets, both rotated by Secrets Manager every 7 days, never during an apply
 | Secret | Who rotates it | Setting |
 |---|---|---|
 | **Master** `rds!db-...` (created by RDS) | Secrets Manager + RDS directly, no Lambda | `master_password_rotation_days` (default 7) |
-| **App user** `<project>-<stage>-postgres-app_user` | AWS's *PostgreSQL alternating users* Lambda function | `app_user_rotation_days` (default 7), on with `app_user_rotation_enabled` |
+| **App user** `<project>-<stage>-postgres-app_user` | AWS's *PostgreSQL alternating users* Lambda function | `app_user_rotation_days` (default 7), on by default (`app_user_rotation_enabled`); the user is created during apply |
 
 ```
 Secrets Manager ──every 7 days──▶ rotation Lambda (in the VPC) ──5432──▶ PostgreSQL
@@ -146,21 +148,12 @@ How the app user's rotation works:
 - The function runs in the database subnets and reaches Secrets Manager through a VPC interface endpoint (`create_secretsmanager_vpc_endpoint`; set `false` if the VPC already has one).
 - Its initial password is generated at apply time and written straight into the secret (ephemeral value, write-only attribute): it is not in the state.
 
-**Turning it on (once per stage).** The function needs the user to exist, so:
+**Creating the user (automatic).** The rotation function needs the user to exist. During the same apply, a small Lambda function in the VPC (`<project>-<stage>-postgres-db-bootstrap`, source in `modules/rds-postgres/functions/db_bootstrap`) reads the master and app user secrets, creates `app_user` with the secret's password and grants it its privileges; rotation is turned on right after. Nothing is done by hand.
+- It uses only the Python standard library: TLS checked against the RDS CA bundle, SCRAM-SHA-256 login. No passwords pass through OpenTofu or the state.
+- It runs again only when the instance is replaced, the user name or `app_user_secret_version` changes, or its code changes; it is idempotent and does nothing once the secret points at `app_user_clone`.
+- It is the only place the user and its privileges are defined: edit `bootstrap_sql` in `db_bootstrap.py` to change them.
 
-```bash
-# 1. Deploy: creates the secret, the function and the endpoint (rotation still off)
-ENVIRONMENT=development ./scripts/terraform-run.sh apply
-
-# 2. Create the user in PostgreSQL from the secret (needs network access to the DB:
-#    a host in the VPC, CloudShell in the VPC, or an SSM tunnel with DB_HOST=localhost)
-ENVIRONMENT=development ./scripts/create-app-user.sh
-
-# 3. Turn rotation on
-ENVIRONMENT=development TF_VAR_app_user_rotation_enabled=true ./scripts/terraform-run.sh apply
-```
-
-In CI, step 3 is `"app_user_rotation_enabled": true` in the environment's `TFVARS_JSON` secret. Set `app_username = null` to skip the app user entirely.
+Set `app_user_rotation_enabled = false` to keep the user without rotating it, or `app_username = null` to skip the app user entirely.
 
 **Apps** must read the secret when they connect (or cache it for less than 7 days) and use **both** `username` and `password` from it, since the username alternates. To rotate by hand: `aws secretsmanager rotate-secret --secret-id <arn>`.
 
@@ -209,7 +202,7 @@ The workflows live in `.github/workflows/` at the repository root.
 
 | Workflow | Trigger | What it does |
 |---|---|---|
-| `tests.yml` | every push and pull request; reused by `deploy.yml` and `create_role.yml` | `tofu fmt -check`, `validate` and `test` for `modules/network`, `modules/rds-postgres`, `infrastructure` and `aws_role`; ShellCheck (`--severity=style`); Checkov on Terraform and the workflows (blocking); **All checks** summary job |
+| `tests.yml` | every push and pull request; reused by `deploy.yml` and `create_role.yml` | `tofu fmt -check`, `validate` and `test` for `modules/network`, `modules/rds-postgres`, `infrastructure` and `aws_role`; unit tests of the `db_bootstrap` Lambda function; ShellCheck (`--severity=style`); Checkov on Terraform and the workflows (blocking); **All checks** summary job |
 | `deploy.yml` | push to `main` / `staging` / `dev` touching `infrastructure/` or `aws_role/`, or manual | runs the tests, brings the deploy role up to date (`create_role.yml`, apply), then `scripts/deploy.sh` for the branch's stage |
 | `destroy.yml` | manual, stage typed twice | turns off deletion protection, then destroys the stage |
 | `create_role.yml` | manual; called by `deploy.yml` before every deploy | creates the deploy IAM role and state bucket (see [`aws_role/README.md`](../aws_role/README.md)) |

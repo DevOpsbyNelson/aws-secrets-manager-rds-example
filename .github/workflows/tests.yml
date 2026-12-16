@@ -76,6 +76,21 @@ jobs:
         working-directory: infrastructure/scripts
         run: shellcheck -x --severity=style ./*.sh
 
+  functions:
+    name: Lambda functions (Python)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Standard library only (the function has no dependencies): the runner's python3 is enough.
+      - name: db_bootstrap unit tests
+        working-directory: infrastructure/modules/rds-postgres/functions/db_bootstrap
+        run: python3 -I -m unittest discover -s tests -v
+
   security-scan:
     name: IaC Security Scan
     runs-on: ubuntu-latest
@@ -134,7 +149,7 @@ jobs:
   all-checks:
     name: All checks
     if: always()
-    needs: [validate, scripts, security-scan, tests]
+    needs: [validate, scripts, functions, security-scan, tests]
     runs-on: ubuntu-latest
     permissions: {}
     steps:

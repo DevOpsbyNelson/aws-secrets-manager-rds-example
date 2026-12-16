@@ -30,8 +30,8 @@ master_password_rotation_days = 7
 # }
 
 # Application user with its own secret, rotated by AWS's alternating-users Lambda.
-# Turn rotation on per stage after scripts/create-app-user.sh has created the user.
+# The user is created during apply (db_bootstrap Lambda in the VPC); rotation is on by default.
 app_username                       = "app_user"
-app_user_rotation_enabled          = false
+app_user_rotation_enabled          = true
 app_user_rotation_days             = 7
 create_secretsmanager_vpc_endpoint = true # false if the VPC already has a Secrets Manager endpoint

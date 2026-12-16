@@ -133,9 +133,9 @@ variable "app_username" {
 }
 
 variable "app_user_rotation_enabled" {
-  description = "Turn on rotation of the app user's secret. Leave false until scripts/create-app-user.sh has created the user."
+  description = "Rotate the app user's password (app_user_rotation_days). The user is created during apply by the db_bootstrap function either way."
   type        = bool
-  default     = false
+  default     = true
 }
 
 variable "app_user_rotation_days" {
@@ -251,4 +251,11 @@ variable "performance_insights_enabled" {
   description = "Turn on Performance Insights."
   type        = bool
   default     = false
+}
+
+
+variable "log_retention_days" {
+  description = "Days CloudWatch Logs keeps the db_bootstrap function's logs."
+  type        = number
+  default     = 365
 }

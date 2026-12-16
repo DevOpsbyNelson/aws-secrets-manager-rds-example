@@ -32,6 +32,10 @@ locals {
 
   monitoring_role_arns = [for p in local.name_prefixes : "arn:aws:iam::${local.account_id}:role/${p}-monitoring"]
   flow_logs_role_arns  = [for p in local.name_prefixes : "arn:aws:iam::${local.account_id}:role/${p}-flow-logs"]
+
+  bootstrap_names         = [for p in local.name_prefixes : "${p}-db-bootstrap"]
+  bootstrap_function_arns = [for n in local.bootstrap_names : "arn:aws:lambda:*:${local.account_id}:function:${n}"]
+  bootstrap_role_arns     = [for n in local.bootstrap_names : "arn:aws:iam::${local.account_id}:role/${n}"]
 }
 
 # One GitHub OIDC provider per AWS account. With create_oidc_provider = false the existing one is used.
@@ -102,6 +106,14 @@ locals {
       Effect   = "Allow"
       Action   = ["rds:DescribeDBEngineVersions", "rds:DescribeOrderableDBInstanceOptions"]
       Resource = "*"
+    },
+    {
+      # The provider reads an instance by its resource ID (dbi-resource-id filter), which IAM
+      # authorizes against every instance ARN of the account. Read-only.
+      Sid      = "RdsDescribeInstances"
+      Effect   = "Allow"
+      Action   = ["rds:DescribeDBInstances"]
+      Resource = "${local.rds_arn}:db:*"
     },
     {
       # Reads of this project's own resources only.
@@ -466,8 +478,8 @@ locals {
       Condition = { StringEquals = { "aws:ResourceTag/Project" = var.project_name } }
     },
     {
-      # The VPC's flow logs group (/aws/vpc-flow-logs/<prefix>), encrypted with the project's KMS key.
-      Sid    = "FlowLogsLogGroup"
+      # Log groups of the VPC flow logs and of the db-bootstrap function, encrypted with project KMS keys.
+      Sid    = "ProjectLogGroups"
       Effect = "Allow"
       Action = [
         "logs:CreateLogGroup",
@@ -486,6 +498,8 @@ locals {
       Resource = flatten([for p in local.name_prefixes : [
         "arn:aws:logs:*:${local.account_id}:log-group:/aws/vpc-flow-logs/${p}",
         "arn:aws:logs:*:${local.account_id}:log-group:/aws/vpc-flow-logs/${p}:*",
+        "arn:aws:logs:*:${local.account_id}:log-group:/aws/lambda/${p}-db-bootstrap",
+        "arn:aws:logs:*:${local.account_id}:log-group:/aws/lambda/${p}-db-bootstrap:*",
       ]])
     },
     {
@@ -521,6 +535,61 @@ locals {
       Condition = { StringEquals = { "iam:PassedToService" = "vpc-flow-logs.amazonaws.com" } }
     },
     {
+      # The function that creates the app user in PostgreSQL during apply (<prefix>-db-bootstrap).
+      Sid    = "DbBootstrapFunction"
+      Effect = "Allow"
+      Action = [
+        "lambda:CreateFunction",
+        "lambda:DeleteFunction",
+        "lambda:GetFunction",
+        "lambda:GetFunctionConfiguration",
+        "lambda:GetFunctionCodeSigningConfig",
+        "lambda:GetFunctionRecursionConfig",
+        "lambda:ListVersionsByFunction",
+        "lambda:UpdateFunctionCode",
+        "lambda:UpdateFunctionConfiguration",
+        "lambda:InvokeFunction",
+        "lambda:TagResource",
+        "lambda:UntagResource",
+        "lambda:ListTags",
+      ]
+      Resource = local.bootstrap_function_arns
+    },
+    {
+      Sid    = "DbBootstrapRole"
+      Effect = "Allow"
+      Action = [
+        "iam:CreateRole",
+        "iam:DeleteRole",
+        "iam:GetRole",
+        "iam:TagRole",
+        "iam:UntagRole",
+        "iam:PutRolePolicy",
+        "iam:GetRolePolicy",
+        "iam:DeleteRolePolicy",
+        "iam:ListRolePolicies",
+        "iam:ListAttachedRolePolicies",
+        "iam:ListInstanceProfilesForRole",
+      ]
+      Resource = local.bootstrap_role_arns
+    },
+    {
+      Sid      = "DbBootstrapRolePolicy"
+      Effect   = "Allow"
+      Action   = ["iam:AttachRolePolicy", "iam:DetachRolePolicy"]
+      Resource = local.bootstrap_role_arns
+      Condition = {
+        ArnEquals = { "iam:PolicyARN" = "arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole" }
+      }
+    },
+    {
+      Sid       = "DbBootstrapPassRole"
+      Effect    = "Allow"
+      Action    = ["iam:PassRole"]
+      Resource  = local.bootstrap_role_arns
+      Condition = { StringEquals = { "iam:PassedToService" = "lambda.amazonaws.com" } }
+    },
+    {
       # Needed once per account, the first time RDS is used. Limited to RDS's own service-linked role.
       Sid      = "RdsServiceLinkedRole"
       Effect   = "Allow"
@@ -536,7 +605,7 @@ locals {
   deploy_policy_groups = {
     "state-rds" = [
       "StateList", "StateObjects",
-      "RdsCatalogRead", "RdsRead", "RdsManage", "RdsDefaultOptionGroup", "RdsServiceLinkedRole",
+      "RdsCatalogRead", "RdsDescribeInstances", "RdsRead", "RdsManage", "RdsDefaultOptionGroup", "RdsServiceLinkedRole",
       "MonitoringRole", "MonitoringRolePolicy", "MonitoringRolePassRole",
     ]
     "network-kms" = [
@@ -546,7 +615,10 @@ locals {
     ]
     "vpc-logs" = [
       "VpcCreate", "VpcManageProjectResources",
-      "FlowLogsLogGroup", "LogsDescribe", "FlowLogsRole", "FlowLogsPassRole",
+      "ProjectLogGroups", "LogsDescribe", "FlowLogsRole", "FlowLogsPassRole",
+    ]
+    "app-user-bootstrap" = [
+      "DbBootstrapFunction", "DbBootstrapRole", "DbBootstrapRolePolicy", "DbBootstrapPassRole",
     ]
     "secrets-rotation" = [
       "MasterUserSecret", "AppUserSecret",
