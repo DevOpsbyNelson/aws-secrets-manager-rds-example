@@ -69,5 +69,5 @@ resource "aws_db_instance" "this" {
 
   deletion_protection       = var.deletion_protection
   skip_final_snapshot       = var.skip_final_snapshot
-  final_snapshot_identifier = var.skip_final_snapshot ? null : "${var.name}-postgres-final"
+  final_snapshot_identifier = var.skip_final_snapshot ? null : join("-", compact(["${var.name}-postgres-final", var.final_snapshot_suffix]))
 }

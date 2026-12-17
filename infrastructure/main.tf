@@ -69,6 +69,7 @@ module "postgres" {
   backup_retention_period      = local.stage_settings.backup_retention_period
   deletion_protection          = local.stage_settings.deletion_protection && !var.deletion_protection_override
   skip_final_snapshot          = local.stage_settings.skip_final_snapshot
+  final_snapshot_suffix        = var.final_snapshot_suffix
   performance_insights_enabled = local.stage_settings.performance_insights_enabled
   monitoring_interval          = local.stage_settings.monitoring_interval
   kms_deletion_window_days     = local.stage_settings.deletion_protection ? 30 : 7

@@ -263,4 +263,4 @@ ENVIRONMENT=staging ACTION=plan ./scripts/deploy.sh
 - **`Backend configuration changed`**: re-run with `TF_INIT_RECONFIGURE=true`.
 - **`ERROR: DEV_REMOTE_STORAGE_AWS_S3_BUCKET is required`**: create `.env` from `.env.example`.
 - **`DBSubnetGroupDoesNotCoverEnoughAZs`**: `subnet_ids` must cover at least two availability zones.
-- **`final snapshot ... already exists`**: delete or rename the old `<name>-postgres-final` snapshot before destroying again.
+- **`final snapshot ... already exists`**: the Destroy workflow names the final snapshot `<name>-postgres-final-<run id>`, so this only happens with a local `destroy`; pass `-var final_snapshot_suffix=<something new>`.

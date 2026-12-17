@@ -199,6 +199,20 @@ run "deletion_protection_override_unlocks_production" {
   }
 }
 
+run "final_snapshot_gets_a_unique_suffix" {
+  command = plan
+
+  variables {
+    stage                 = "production"
+    final_snapshot_suffix = "12345"
+  }
+
+  assert {
+    condition     = module.postgres.final_snapshot_identifier == "marketplace-production-postgres-final-12345"
+    error_message = "The final snapshot name must carry the suffix, so a second destroy does not collide."
+  }
+}
+
 run "app_user_rotation_is_opt_in_per_stage" {
   command = plan
 

@@ -129,6 +129,17 @@ variable "deletion_protection_override" {
   default     = false
 }
 
+variable "final_snapshot_suffix" {
+  description = "Appended to the final snapshot name (the Destroy workflow passes its run ID), so destroying a stage again does not collide with an earlier snapshot."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = can(regex("^[a-z0-9-]{0,40}$", var.final_snapshot_suffix))
+    error_message = "final_snapshot_suffix may hold only lowercase letters, digits and hyphens (at most 40)."
+  }
+}
+
 variable "stage" {
   description = "Stage to use instead of the workspace name. Meant for `tofu test`, which always runs in the default workspace; leave unset otherwise."
   type        = string

@@ -72,3 +72,8 @@ output "deletion_protection" {
   description = "Whether deletion protection is on."
   value       = aws_db_instance.this.deletion_protection
 }
+
+output "final_snapshot_identifier" {
+  description = "Name of the snapshot taken when the instance is deleted (null when skipped)."
+  value       = aws_db_instance.this.final_snapshot_identifier
+}

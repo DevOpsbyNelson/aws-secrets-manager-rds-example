@@ -97,6 +97,11 @@ run "secure_defaults" {
   }
 
   assert {
+    condition     = aws_db_instance.this.final_snapshot_identifier == "${var.name}-postgres-final"
+    error_message = "Without a suffix the final snapshot is <name>-postgres-final."
+  }
+
+  assert {
     condition     = anytrue([for p in aws_db_parameter_group.this.parameter : p.name == "rds.force_ssl" && p.value == "1"])
     error_message = "SSL must be enforced."
   }

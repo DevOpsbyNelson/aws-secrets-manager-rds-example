@@ -225,6 +225,17 @@ variable "skip_final_snapshot" {
   default     = false
 }
 
+variable "final_snapshot_suffix" {
+  description = "Appended to the final snapshot name, so deleting the instance again does not collide with an earlier snapshot. Empty = no suffix."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = can(regex("^[a-z0-9-]{0,40}$", var.final_snapshot_suffix))
+    error_message = "final_snapshot_suffix may hold only lowercase letters, digits and hyphens (at most 40)."
+  }
+}
+
 variable "monitoring_interval" {
   description = "Enhanced monitoring interval in seconds (0 = off; 1, 5, 10, 15, 30 or 60)."
   type        = number

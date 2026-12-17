@@ -114,6 +114,8 @@ jobs:
           echo "### 🗑️ $ENVIRONMENT database destroyed" >> "$GITHUB_STEP_SUMMARY"
         env:
           TF_VAR_deletion_protection_override: "true"
+          # A unique final snapshot name: an earlier destroy of this stage already left "<name>-postgres-final".
+          TF_VAR_final_snapshot_suffix: ${{ github.run_id }}
 
       - name: Remove secrets written to disk
         if: always()
